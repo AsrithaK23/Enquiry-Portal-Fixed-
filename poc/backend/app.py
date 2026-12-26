@@ -1,13 +1,11 @@
 
 import os
-import hmac
 
-from flask import Flask, request, jsonify
+from flask import Flask
 from flask_cors import CORS
 from dotenv import load_dotenv
 
-from database import init_db, db
-from models import User
+from database import init_db
 
 from routes.enquiries import enquiries_bp
 from routes.dashboard import dashboard_bp
@@ -33,7 +31,7 @@ def create_app():
 
     if database_url:
 
-        # Support PostgreSQL using psycopg v3
+        # PostgreSQL connection using psycopg v3
         if database_url.startswith("postgres://"):
             database_url = database_url.replace(
                 "postgres://",
@@ -52,7 +50,7 @@ def create_app():
 
     else:
 
-        # Local development database
+        # Local development uses SQLite
         app.config["SQLALCHEMY_DATABASE_URI"] = (
             "sqlite:///" + os.path.join(BASE_DIR, "database.db")
         )
@@ -98,7 +96,7 @@ def create_app():
     app.register_blueprint(automation_bp)
 
     # ----------------------------------
-    # Health check
+    # Health-check endpoint
     # ----------------------------------
 
     @app.route("/")
@@ -106,76 +104,6 @@ def create_app():
         return {
             "status": "Smart Enquiry Portal API running"
         }, 200
-
-    # ----------------------------------
-    # TEMPORARY ADMIN SETUP ENDPOINT
-    # ----------------------------------
-
-    @app.route("/api/setup/create-admin", methods=["POST"])
-    def setup_create_admin():
-
-        setup_key = os.environ.get("ADMIN_SETUP_KEY", "")
-        provided_key = request.headers.get("X-Setup-Key", "")
-
-        if not setup_key or not hmac.compare_digest(
-            setup_key,
-            provided_key
-        ):
-            return jsonify({
-                "error": "Unauthorised"
-            }), 401
-
-        admin_email = os.environ.get(
-            "ADMIN_EMAIL", ""
-        ).strip().lower()
-
-        admin_password = os.environ.get(
-            "ADMIN_PASSWORD", ""
-        )
-
-        if not admin_email or not admin_password:
-            return jsonify({
-                "error": "Admin credentials are not configured."
-            }), 500
-
-        existing_user = User.query.filter_by(
-            email=admin_email
-        ).first()
-
-        if existing_user:
-
-            if existing_user.role == "admin":
-                return jsonify({
-                    "message": "Admin account already exists."
-                }), 200
-
-            return jsonify({
-                "error": "This email already belongs to a non-admin account."
-            }), 409
-
-        admin = User(
-            name="Admin",
-            email=admin_email,
-            role="admin"
-        )
-
-        admin.set_password(admin_password)
-
-        try:
-            db.session.add(admin)
-            db.session.commit()
-
-        except Exception:
-            db.session.rollback()
-            app.logger.exception("Admin account creation failed")
-
-            return jsonify({
-                "error": "Admin account creation failed."
-            }), 500
-
-        return jsonify({
-            "message": "Admin account created successfully."
-        }), 201
 
     return app
 
