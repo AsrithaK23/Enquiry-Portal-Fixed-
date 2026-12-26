@@ -1,11 +1,14 @@
 
 import os
+import hmac
 
-from flask import Flask
+from flask import Flask, request, jsonify
 from flask_cors import CORS
 from dotenv import load_dotenv
 
-from database import init_db
+from database import init_db, db
+from models import User
+
 from routes.enquiries import enquiries_bp
 from routes.dashboard import dashboard_bp
 from routes.auth import auth_bp
@@ -15,17 +18,22 @@ from routes.automation import automation_bp
 
 
 def create_app():
-    # Load environment variables from .env during local development
+
+    # Load environment variables
     load_dotenv()
 
     app = Flask(__name__)
 
+    # ----------------------------------
     # Database configuration
+    # ----------------------------------
+
     BASE_DIR = os.path.abspath(os.path.dirname(__file__))
     database_url = os.environ.get("DATABASE_URL", "").strip()
 
     if database_url:
-        # Convert PostgreSQL URLs to use the psycopg v3 driver
+
+        # Support PostgreSQL using psycopg v3
         if database_url.startswith("postgres://"):
             database_url = database_url.replace(
                 "postgres://",
@@ -43,14 +51,18 @@ def create_app():
         app.config["SQLALCHEMY_DATABASE_URI"] = database_url
 
     else:
-        # Local development uses SQLite
+
+        # Local development database
         app.config["SQLALCHEMY_DATABASE_URI"] = (
             "sqlite:///" + os.path.join(BASE_DIR, "database.db")
         )
 
     app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 
+    # ----------------------------------
     # CORS configuration
+    # ----------------------------------
+
     frontend_url = os.environ.get("FRONTEND_URL", "").strip()
 
     allowed_origins = (
@@ -68,10 +80,16 @@ def create_app():
         }
     )
 
+    # ----------------------------------
     # Initialize database
+    # ----------------------------------
+
     init_db(app)
 
+    # ----------------------------------
     # Register API blueprints
+    # ----------------------------------
+
     app.register_blueprint(auth_bp)
     app.register_blueprint(enquiries_bp)
     app.register_blueprint(dashboard_bp)
@@ -79,60 +97,103 @@ def create_app():
     app.register_blueprint(email_bp)
     app.register_blueprint(automation_bp)
 
-    # Health-check endpoint
+    # ----------------------------------
+    # Health check
+    # ----------------------------------
+
     @app.route("/")
     def health():
         return {
             "status": "Smart Enquiry Portal API running"
         }, 200
 
+    # ----------------------------------
+    # TEMPORARY ADMIN SETUP ENDPOINT
+    # ----------------------------------
+
+    @app.route("/api/setup/create-admin", methods=["POST"])
+    def setup_create_admin():
+
+        setup_key = os.environ.get("ADMIN_SETUP_KEY", "")
+        provided_key = request.headers.get("X-Setup-Key", "")
+
+        if not setup_key or not hmac.compare_digest(
+            setup_key,
+            provided_key
+        ):
+            return jsonify({
+                "error": "Unauthorised"
+            }), 401
+
+        admin_email = os.environ.get(
+            "ADMIN_EMAIL", ""
+        ).strip().lower()
+
+        admin_password = os.environ.get(
+            "ADMIN_PASSWORD", ""
+        )
+
+        if not admin_email or not admin_password:
+            return jsonify({
+                "error": "Admin credentials are not configured."
+            }), 500
+
+        existing_user = User.query.filter_by(
+            email=admin_email
+        ).first()
+
+        if existing_user:
+
+            if existing_user.role == "admin":
+                return jsonify({
+                    "message": "Admin account already exists."
+                }), 200
+
+            return jsonify({
+                "error": "This email already belongs to a non-admin account."
+            }), 409
+
+        admin = User(
+            name="Admin",
+            email=admin_email,
+            role="admin"
+        )
+
+        admin.set_password(admin_password)
+
+        try:
+            db.session.add(admin)
+            db.session.commit()
+
+        except Exception:
+            db.session.rollback()
+            app.logger.exception("Admin account creation failed")
+
+            return jsonify({
+                "error": "Admin account creation failed."
+            }), 500
+
+        return jsonify({
+            "message": "Admin account created successfully."
+        }), 201
+
     return app
 
 
+# ----------------------------------
+# Local development
+# ----------------------------------
+
 if __name__ == "__main__":
+
     app = create_app()
-
-    # Create local admin account if one does not already exist
-    with app.app_context():
-        from models import User
-        from database import db
-
-        if User.query.filter_by(role="admin").count() == 0:
-            admin_email = os.environ.get(
-                "ADMIN_EMAIL",
-                "admin@portal.com"
-            )
-
-            admin_password = os.environ.get("ADMIN_PASSWORD")
-
-            if not admin_password:
-                print(
-                    "[Admin] No ADMIN_PASSWORD configured. "
-                    "Default admin was not created."
-                )
-            else:
-                admin = User(
-                    name="Admin",
-                    email=admin_email,
-                    role="admin"
-                )
-
-                admin.set_password(admin_password)
-
-                db.session.add(admin)
-                db.session.commit()
-
-                print(
-                    f"[Admin] Admin account created: {admin_email}"
-                )
-
-        else:
-            print("[Admin] An admin account already exists.")
 
     print("[Server] Backend running at http://localhost:5000")
 
     app.run(
         host="0.0.0.0",
-        debug=os.environ.get("FLASK_DEBUG", "false").lower() == "true",
+        debug=os.environ.get(
+            "FLASK_DEBUG", "false"
+        ).lower() == "true",
         port=int(os.environ.get("PORT", 5000))
     )
