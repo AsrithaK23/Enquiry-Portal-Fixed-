@@ -1,15 +1,14 @@
 
 import email
 import imaplib
+import json
 import os
 import re
-import uuid
-import smtplib
+import urllib.error
+import urllib.request
 
 from email.header import decode_header
 from email.utils import parseaddr
-from email.mime.text import MIMEText
-from email.mime.multipart import MIMEMultipart
 
 
 REQUIRED_MAIL_SETTINGS = (
@@ -345,40 +344,31 @@ def send_reply(
     in_reply_to: str = None,
     references: str = None
 ) -> dict:
+    """Send a reply through Resend's HTTPS API."""
+    api_key = os.getenv("RESEND_API_KEY", "").strip()
+    sender = os.getenv("EMAIL_FROM", "").strip()
 
-    """
-    Legacy Gmail SMTP sender.
-
-    Render Free blocks outbound SMTP ports 465 and 587.
-    SMTP errors are caught and returned rather than
-    crashing the email import workflow.
-
-    An HTTPS email API should replace this for production.
-    """
-
-    smtp_host = os.getenv(
-        "SMTP_HOST",
-        "smtp.gmail.com"
-    )
-
-    smtp_port = int(
-        os.getenv("SMTP_PORT", "587")
-    )
-
-    username = os.getenv(
-        "IMAP_USERNAME",
-        ""
-    ).strip()
-
-    password = os.getenv(
-        "IMAP_PASSWORD",
-        ""
-    ).strip()
-
-    if not username or not password:
+    missing = [
+        name
+        for name, value in (
+            ("RESEND_API_KEY", api_key),
+            ("EMAIL_FROM", sender),
+        )
+        if not value
+    ]
+    if missing:
         return {
             "sent": False,
-            "error": "Email sending credentials are missing."
+            "error": (
+                "Email sending is not configured. Missing: "
+                + ", ".join(missing)
+            )
+        }
+
+    if not to_email or not to_email.strip():
+        return {
+            "sent": False,
+            "error": "A customer email address is required."
         }
 
     clean_subject = (
@@ -392,35 +382,13 @@ def send_reply(
     ):
         clean_subject = f"Re: {clean_subject}"
 
-    msg = MIMEMultipart("alternative")
-
-    msg["Subject"] = clean_subject
-    msg["From"] = username
-    msg["To"] = to_email
-
-    domain = (
-        username.split("@")[-1]
-        if "@" in username
-        else "smart-enquiry-portal"
-    )
-
-    generated_msg_id = (
-        f"<{uuid.uuid4()}@{domain}>"
-    )
-
-    msg["Message-ID"] = generated_msg_id
+    headers = {}
 
     if in_reply_to:
-
         reply_id = in_reply_to.strip()
-
         if not reply_id.startswith("<"):
             reply_id = f"<{reply_id}>"
-
-        msg["In-Reply-To"] = reply_id
-
         ref_parts = []
-
         if references:
             ref_parts.extend(
                 re.findall(
@@ -431,48 +399,61 @@ def send_reply(
 
         if reply_id not in ref_parts:
             ref_parts.append(reply_id)
+        headers["In-Reply-To"] = reply_id
+        if ref_parts:
+            headers["References"] = " ".join(ref_parts)
 
-        msg["References"] = " ".join(ref_parts)
+    payload = {
+        "from": sender,
+        "to": [to_email.strip()],
+        "subject": clean_subject,
+        "text": body or "",
+    }
+    if headers:
+        payload["headers"] = headers
 
-    msg.attach(
-        MIMEText(body or "", "plain")
+    request = urllib.request.Request(
+        "https://api.resend.com/emails",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        },
+        method="POST",
     )
 
     try:
+        with urllib.request.urlopen(request, timeout=15) as response:
+            response_data = json.loads(response.read().decode("utf-8"))
 
-        with smtplib.SMTP(
-            smtp_host,
-            smtp_port,
-            timeout=8
-        ) as server:
+        resend_id = response_data.get("id") if isinstance(response_data, dict) else None
+        if not resend_id:
+            return {
+                "sent": False,
+                "error": "Resend returned success without an email ID."
+            }
 
-            server.ehlo()
-            server.starttls()
-            server.ehlo()
+        return {"sent": True, "message_id": resend_id}
 
-            server.login(
-                username,
-                password
-            )
-
-            server.sendmail(
-                username,
-                to_email,
-                msg.as_string()
-            )
-
+    except urllib.error.HTTPError as exc:
+        try:
+            detail = exc.read(1000).decode("utf-8", errors="replace")
+        except Exception:
+            detail = ""
         return {
-            "sent": True,
-            "message_id": generated_msg_id
+            "sent": False,
+            "error": f"Resend API returned HTTP {exc.code}: {detail or exc.reason}"
+        }
+
+    except urllib.error.URLError as exc:
+        return {
+            "sent": False,
+            "error": f"Could not reach Resend API: {exc.reason}"
         }
 
     except Exception as exc:
-
-        print(
-            f"[Email] SMTP sending failed: {exc}"
-        )
-
         return {
             "sent": False,
-            "error": str(exc)
+            "error": f"Resend request failed: {exc}"
         }
