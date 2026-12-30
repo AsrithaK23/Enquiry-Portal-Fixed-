@@ -1,39 +1,64 @@
+
 import email
 import imaplib
 import os
 import re
+import uuid
+import smtplib
+
 from email.header import decode_header
 from email.utils import parseaddr
-import smtplib
-import uuid
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 
-REQUIRED_MAIL_SETTINGS = ("IMAP_HOST", "IMAP_USERNAME", "IMAP_PASSWORD")
+
+REQUIRED_MAIL_SETTINGS = (
+    "IMAP_HOST",
+    "IMAP_USERNAME",
+    "IMAP_PASSWORD",
+)
 
 
 def missing_mail_settings():
-    return [name for name in REQUIRED_MAIL_SETTINGS if not os.environ.get(name, "").strip()]
+    return [
+        name
+        for name in REQUIRED_MAIL_SETTINGS
+        if not os.environ.get(name, "").strip()
+    ]
 
 
 def _decode(value):
     if not value:
         return ""
+
     parts = decode_header(value)
     decoded = []
+
     for text, encoding in parts:
         if isinstance(text, bytes):
-            decoded.append(text.decode(encoding or "utf-8", errors="replace"))
+            decoded.append(
+                text.decode(
+                    encoding or "utf-8",
+                    errors="replace"
+                )
+            )
         else:
             decoded.append(text)
+
     return "".join(decoded)
 
 
 def _html_to_text(html):
-    text = re.sub(r"(?is)<(script|style).*?>.*?</\1>", " ", html)
+    text = re.sub(
+        r"(?is)<(script|style).*?>.*?</\1>",
+        " ",
+        html
+    )
+
     text = re.sub(r"(?s)<br\s*/?>", "\n", text)
     text = re.sub(r"(?s)</p\s*>", "\n", text)
     text = re.sub(r"(?s)<.*?>", " ", text)
+
     return re.sub(r"\s+", " ", text).strip()
 
 
@@ -42,25 +67,51 @@ def _message_body(message):
     html = ""
 
     if message.is_multipart():
+
         for part in message.walk():
-            disposition = (part.get("Content-Disposition") or "").lower()
+
+            disposition = (
+                part.get("Content-Disposition") or ""
+            ).lower()
+
             if "attachment" in disposition:
                 continue
+
             content_type = part.get_content_type()
             payload = part.get_payload(decode=True)
+
             if not payload:
                 continue
-            charset = part.get_content_charset() or "utf-8"
-            text = payload.decode(charset, errors="replace")
+
+            charset = (
+                part.get_content_charset() or "utf-8"
+            )
+
+            text = payload.decode(
+                charset,
+                errors="replace"
+            )
+
             if content_type == "text/plain" and not plain:
                 plain = text
+
             elif content_type == "text/html" and not html:
                 html = text
+
     else:
+
         payload = message.get_payload(decode=True)
+
         if payload:
-            charset = message.get_content_charset() or "utf-8"
-            text = payload.decode(charset, errors="replace")
+            charset = (
+                message.get_content_charset() or "utf-8"
+            )
+
+            text = payload.decode(
+                charset,
+                errors="replace"
+            )
+
             if message.get_content_type() == "text/html":
                 html = text
             else:
@@ -69,120 +120,359 @@ def _message_body(message):
     return (plain or _html_to_text(html)).strip()
 
 
-def fetch_unread_emails(limit=10, mark_seen=False):
-    host = os.environ.get("IMAP_HOST", "").strip()
-    username = os.environ.get("IMAP_USERNAME", "").strip()
-    password = os.environ.get("IMAP_PASSWORD", "").strip()
-    folder = os.environ.get("IMAP_FOLDER", "INBOX").strip()
-
+def _connect_mailbox():
     missing = missing_mail_settings()
+
     if missing:
         raise RuntimeError(
-            "Email intake is not configured. Add these values to poc/backend/.env: "
+            "Email intake is not configured. Missing: "
             + ", ".join(missing)
         )
 
-    mailbox = imaplib.IMAP4_SSL(host)
+    host = os.environ["IMAP_HOST"].strip()
+    username = os.environ["IMAP_USERNAME"].strip()
+    password = os.environ["IMAP_PASSWORD"].strip()
+
+    mailbox = imaplib.IMAP4_SSL(
+        host,
+        timeout=20
+    )
+
     try:
         mailbox.login(username, password)
+        return mailbox
+
+    except Exception:
+        try:
+            mailbox.logout()
+        except Exception:
+            pass
+        raise
+
+
+def fetch_unread_emails(limit=10, mark_seen=False):
+    """
+    Fetch unread emails using IMAP UIDs.
+
+    Emails are NOT marked as read here.
+    They should be marked as read only after
+    their enquiries have been successfully saved.
+    """
+
+    folder = os.environ.get(
+        "IMAP_FOLDER",
+        "INBOX"
+    ).strip()
+
+    mailbox = _connect_mailbox()
+
+    try:
+
         status, _ = mailbox.select(folder)
+
         if status != "OK":
-            raise RuntimeError(f"Could not open mailbox folder: {folder}")
-        status, data = mailbox.search(None, "UNSEEN")
-        if status != "OK" or not data or not data[0]:
-            if status != "OK":
-                raise RuntimeError("Could not search the mailbox for unread messages")
+            raise RuntimeError(
+                f"Could not open mailbox folder: {folder}"
+            )
+
+        status, data = mailbox.uid(
+            "search",
+            None,
+            "UNSEEN"
+        )
+
+        if status != "OK":
+            raise RuntimeError(
+                "Could not search mailbox for unread messages"
+            )
+
+        if not data or not data[0]:
             return []
-        ids = data[0].split()[-max(1, min(int(limit), 50)):]
+
+        ids = data[0].split()
+
+        ids = ids[
+            -max(1, min(int(limit), 50)):
+        ]
+
         emails = []
 
         for msg_id in ids:
-            # BODY.PEEK avoids IMAP's implicit Seen flag.  Messages are marked
-            # read explicitly below only when the caller requested it.
-            status, msg_data = mailbox.fetch(msg_id, "(BODY.PEEK[])")
+
+            status, msg_data = mailbox.uid(
+                "fetch",
+                msg_id,
+                "(BODY.PEEK[])"
+            )
+
             if status != "OK":
+                print(
+                    f"[Email] Could not fetch UID {msg_id.decode()}"
+                )
                 continue
-            raw = next((part[1] for part in msg_data if isinstance(part, tuple)), None)
+
+            raw = next(
+                (
+                    part[1]
+                    for part in msg_data
+                    if isinstance(part, tuple)
+                    and isinstance(part[1], bytes)
+                ),
+                None
+            )
+
             if raw is None:
                 continue
+
             message = email.message_from_bytes(raw)
-            sender_name, sender_email = parseaddr(_decode(message.get("From")))
-            body = _message_body(message)
+
+            sender_name, sender_email = parseaddr(
+                _decode(message.get("From"))
+            )
+
             emails.append({
-                "message_id": message.get("Message-ID") or msg_id.decode(),
-                "in_reply_to": _decode(message.get("In-Reply-To")),
-                "references": _decode(message.get("References")),
-                "subject": _decode(message.get("Subject")) or "(no subject)",
-                "sender_name": sender_name or sender_email or "Email Sender",
+                "message_id": (
+                    message.get("Message-ID")
+                    or msg_id.decode()
+                ),
+
+                # UID is used later to mark the email as read.
+                "imap_id": msg_id.decode(),
+
+                "in_reply_to": _decode(
+                    message.get("In-Reply-To")
+                ),
+
+                "references": _decode(
+                    message.get("References")
+                ),
+
+                "subject": (
+                    _decode(message.get("Subject"))
+                    or "(no subject)"
+                ),
+
+                "sender_name": (
+                    sender_name
+                    or sender_email
+                    or "Email Sender"
+                ),
+
                 "sender_email": sender_email,
-                "body": body,
+
+                "body": _message_body(message),
             })
-            if mark_seen:
-                mailbox.store(msg_id, "+FLAGS", "\\Seen")
+
+        print(
+            f"[Email] Fetched {len(emails)} unread emails."
+        )
 
         return emails
+
     finally:
+
         try:
             mailbox.close()
         except Exception:
             pass
-        mailbox.logout()
 
-def send_reply(to_email: str, subject: str, body: str, in_reply_to: str = None, references: str = None) -> dict:
-    """
-    Sends the drafted reply via SMTP.
-    Attaches RFC In-Reply-To and References headers to maintain the email thread.
-    Returns {"sent": True, "message_id": "..."} or {"sent": False, "error": "..."}
-    """
-    smtp_host = os.getenv("SMTP_HOST", "smtp.gmail.com")
-    smtp_port = int(os.getenv("SMTP_PORT", 587))
-    username   = os.getenv("IMAP_USERNAME")   # reuse same Gmail account
-    password   = os.getenv("IMAP_PASSWORD")
+        try:
+            mailbox.logout()
+        except Exception:
+            pass
 
-    missing = [name for name in ("IMAP_USERNAME", "IMAP_PASSWORD") if not os.environ.get(name, "").strip()]
-    if missing:
+
+def mark_emails_seen(message_ids):
+    """
+    Mark successfully processed messages as read.
+
+    Uses IMAP UIDs rather than sequence numbers.
+    """
+
+    if not message_ids:
+        return
+
+    folder = os.environ.get(
+        "IMAP_FOLDER",
+        "INBOX"
+    ).strip()
+
+    mailbox = _connect_mailbox()
+
+    try:
+
+        status, _ = mailbox.select(folder)
+
+        if status != "OK":
+            raise RuntimeError(
+                f"Could not open mailbox folder: {folder}"
+            )
+
+        for message_id in message_ids:
+
+            if not message_id:
+                continue
+
+            status, _ = mailbox.uid(
+                "store",
+                str(message_id),
+                "+FLAGS",
+                "(\\Seen)"
+            )
+
+            if status != "OK":
+                print(
+                    f"[Email] Could not mark UID {message_id} as read."
+                )
+
+    finally:
+
+        try:
+            mailbox.close()
+        except Exception:
+            pass
+
+        try:
+            mailbox.logout()
+        except Exception:
+            pass
+
+
+def send_reply(
+    to_email: str,
+    subject: str,
+    body: str,
+    in_reply_to: str = None,
+    references: str = None
+) -> dict:
+
+    """
+    Legacy Gmail SMTP sender.
+
+    Render Free blocks outbound SMTP ports 465 and 587.
+    SMTP errors are caught and returned rather than
+    crashing the email import workflow.
+
+    An HTTPS email API should replace this for production.
+    """
+
+    smtp_host = os.getenv(
+        "SMTP_HOST",
+        "smtp.gmail.com"
+    )
+
+    smtp_port = int(
+        os.getenv("SMTP_PORT", "587")
+    )
+
+    username = os.getenv(
+        "IMAP_USERNAME",
+        ""
+    ).strip()
+
+    password = os.getenv(
+        "IMAP_PASSWORD",
+        ""
+    ).strip()
+
+    if not username or not password:
         return {
             "sent": False,
-            "error": "Email sending is not configured. Add these values to poc/backend/.env: " + ", ".join(missing),
+            "error": "Email sending credentials are missing."
         }
 
-    clean_subject = (subject or "Your enquiry").strip()
-    if not re.match(r"^re\s*:\s*", clean_subject, flags=re.IGNORECASE):
+    clean_subject = (
+        subject or "Your enquiry"
+    ).strip()
+
+    if not re.match(
+        r"^re\s*:\s*",
+        clean_subject,
+        flags=re.IGNORECASE
+    ):
         clean_subject = f"Re: {clean_subject}"
 
     msg = MIMEMultipart("alternative")
-    msg["Subject"] = clean_subject
-    msg["From"]    = username
-    msg["To"]      = to_email
 
-    # Generate RFC message ID
-    domain = username.split("@")[-1] if "@" in username else "smart-enquiry-portal"
-    generated_msg_id = f"<{uuid.uuid4()}@{domain}>"
+    msg["Subject"] = clean_subject
+    msg["From"] = username
+    msg["To"] = to_email
+
+    domain = (
+        username.split("@")[-1]
+        if "@" in username
+        else "smart-enquiry-portal"
+    )
+
+    generated_msg_id = (
+        f"<{uuid.uuid4()}@{domain}>"
+    )
+
     msg["Message-ID"] = generated_msg_id
 
-    # Attach thread headers if replying to a known inbound email
     if in_reply_to:
-        in_reply_to_clean = in_reply_to.strip()
-        if not in_reply_to_clean.startswith("<") and in_reply_to_clean:
-            in_reply_to_clean = f"<{in_reply_to_clean}>"
-        msg["In-Reply-To"] = in_reply_to_clean
 
-        # Build References chain
+        reply_id = in_reply_to.strip()
+
+        if not reply_id.startswith("<"):
+            reply_id = f"<{reply_id}>"
+
+        msg["In-Reply-To"] = reply_id
+
         ref_parts = []
+
         if references:
-            ref_parts.extend(re.findall(r"<[^>]+>", references))
-        if in_reply_to_clean not in ref_parts:
-            ref_parts.append(in_reply_to_clean)
+            ref_parts.extend(
+                re.findall(
+                    r"<[^>]+>",
+                    references
+                )
+            )
+
+        if reply_id not in ref_parts:
+            ref_parts.append(reply_id)
+
         msg["References"] = " ".join(ref_parts)
 
-    msg.attach(MIMEText(body, "plain"))
+    msg.attach(
+        MIMEText(body or "", "plain")
+    )
 
     try:
-        with smtplib.SMTP(smtp_host, smtp_port) as server:
+
+        with smtplib.SMTP(
+            smtp_host,
+            smtp_port,
+            timeout=8
+        ) as server:
+
             server.ehlo()
             server.starttls()
-            server.login(username, password)
-            server.sendmail(username, to_email, msg.as_string())
-        return {"sent": True, "message_id": generated_msg_id}
-    except Exception as e:
-        return {"sent": False, "error": str(e)}
+            server.ehlo()
+
+            server.login(
+                username,
+                password
+            )
+
+            server.sendmail(
+                username,
+                to_email,
+                msg.as_string()
+            )
+
+        return {
+            "sent": True,
+            "message_id": generated_msg_id
+        }
+
+    except Exception as exc:
+
+        print(
+            f"[Email] SMTP sending failed: {exc}"
+        )
+
+        return {
+            "sent": False,
+            "error": str(exc)
+        }
