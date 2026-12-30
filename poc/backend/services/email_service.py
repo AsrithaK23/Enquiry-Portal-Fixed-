@@ -1,9 +1,14 @@
 
 import email
+import base64
 import imaplib
 import json
 import os
 import re
+import uuid
+from email.message import EmailMessage
+from email.policy import SMTP
+from urllib.parse import urlencode
 import urllib.error
 import urllib.request
 
@@ -344,15 +349,19 @@ def send_reply(
     in_reply_to: str = None,
     references: str = None
 ) -> dict:
-    """Send a reply through Resend's HTTPS API."""
-    api_key = os.getenv("RESEND_API_KEY", "").strip()
-    sender = os.getenv("EMAIL_FROM", "").strip()
+    """Send a reply through the Gmail API using OAuth refresh credentials."""
+    client_id = os.getenv("GMAIL_CLIENT_ID", "").strip()
+    client_secret = os.getenv("GMAIL_CLIENT_SECRET", "").strip()
+    refresh_token = os.getenv("GMAIL_REFRESH_TOKEN", "").strip()
+    sender = os.getenv("GMAIL_SENDER_EMAIL", "").strip()
 
     missing = [
         name
         for name, value in (
-            ("RESEND_API_KEY", api_key),
-            ("EMAIL_FROM", sender),
+            ("GMAIL_CLIENT_ID", client_id),
+            ("GMAIL_CLIENT_SECRET", client_secret),
+            ("GMAIL_REFRESH_TOKEN", refresh_token),
+            ("GMAIL_SENDER_EMAIL", sender),
         )
         if not value
     ]
@@ -360,7 +369,7 @@ def send_reply(
         return {
             "sent": False,
             "error": (
-                "Email sending is not configured. Missing: "
+                "Gmail API sending is not configured. Missing: "
                 + ", ".join(missing)
             )
         }
@@ -382,78 +391,111 @@ def send_reply(
     ):
         clean_subject = f"Re: {clean_subject}"
 
-    headers = {}
+    message = EmailMessage(policy=SMTP)
+    message["From"] = sender
+    message["To"] = to_email.strip()
+    message["Subject"] = clean_subject
+
+    domain = sender.rsplit("@", 1)[-1] if "@" in sender else "localhost"
+    rfc_message_id = f"<{uuid.uuid4()}@{domain}>"
+    message["Message-ID"] = rfc_message_id
 
     if in_reply_to:
         reply_id = in_reply_to.strip()
         if not reply_id.startswith("<"):
             reply_id = f"<{reply_id}>"
-        ref_parts = []
+        references_list = []
         if references:
-            ref_parts.extend(
-                re.findall(
-                    r"<[^>]+>",
-                    references
-                )
-            )
+            references_list.extend(re.findall(r"<[^>]+>", references))
 
-        if reply_id not in ref_parts:
-            ref_parts.append(reply_id)
-        headers["In-Reply-To"] = reply_id
-        if ref_parts:
-            headers["References"] = " ".join(ref_parts)
+        if reply_id not in references_list:
+            references_list.append(reply_id)
+        message["In-Reply-To"] = reply_id
+        if references_list:
+            message["References"] = " ".join(references_list)
 
-    payload = {
-        "from": sender,
-        "to": [to_email.strip()],
-        "subject": clean_subject,
-        "text": body or "",
-    }
-    if headers:
-        payload["headers"] = headers
+    message.set_content(body or "")
+    raw_message = base64.urlsafe_b64encode(
+        message.as_bytes(policy=SMTP)
+    ).decode("ascii")
 
-    request = urllib.request.Request(
-        "https://api.resend.com/emails",
-        data=json.dumps(payload).encode("utf-8"),
+    token_request = urllib.request.Request(
+        "https://oauth2.googleapis.com/token",
+        data=urlencode({
+            "client_id": client_id,
+            "client_secret": client_secret,
+            "refresh_token": refresh_token,
+            "grant_type": "refresh_token",
+        }).encode("ascii"),
         headers={
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
+            "Content-Type": "application/x-www-form-urlencoded",
             "Accept": "application/json",
         },
         method="POST",
     )
 
     try:
-        with urllib.request.urlopen(request, timeout=15) as response:
-            response_data = json.loads(response.read().decode("utf-8"))
+        with urllib.request.urlopen(token_request, timeout=10) as response:
+            token_data = json.loads(response.read().decode("utf-8"))
 
-        resend_id = response_data.get("id") if isinstance(response_data, dict) else None
-        if not resend_id:
+        access_token = (
+            token_data.get("access_token")
+            if isinstance(token_data, dict)
+            else None
+        )
+        if not access_token:
             return {
                 "sent": False,
-                "error": "Resend returned success without an email ID."
+                "error": "Google OAuth did not return an access token."
             }
 
-        return {"sent": True, "message_id": resend_id}
+        gmail_request = urllib.request.Request(
+            "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+            data=json.dumps({"raw": raw_message}).encode("utf-8"),
+            headers={
+                "Authorization": f"Bearer {access_token}",
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+            },
+            method="POST",
+        )
+
+        with urllib.request.urlopen(gmail_request, timeout=10) as response:
+            response_data = json.loads(response.read().decode("utf-8"))
+
+        gmail_id = (
+            response_data.get("id")
+            if isinstance(response_data, dict)
+            else None
+        )
+        if not gmail_id:
+            return {
+                "sent": False,
+                "error": "Gmail API returned success without a message ID."
+            }
+
+        return {
+            "sent": True,
+            "message_id": rfc_message_id,
+            "gmail_message_id": gmail_id,
+        }
 
     except urllib.error.HTTPError as exc:
-        try:
-            detail = exc.read(1000).decode("utf-8", errors="replace")
-        except Exception:
-            detail = ""
         return {
             "sent": False,
-            "error": f"Resend API returned HTTP {exc.code}: {detail or exc.reason}"
+            "error": f"Google OAuth token refresh failed (HTTP {exc.code})."
+            if exc.url == "https://oauth2.googleapis.com/token"
+            else f"Gmail API send failed (HTTP {exc.code})."
         }
 
     except urllib.error.URLError as exc:
         return {
             "sent": False,
-            "error": f"Could not reach Resend API: {exc.reason}"
+            "error": "Could not reach Google OAuth or Gmail API."
         }
 
     except Exception as exc:
         return {
             "sent": False,
-            "error": f"Resend request failed: {exc}"
+            "error": f"Gmail API request failed: {type(exc).__name__}."
         }
