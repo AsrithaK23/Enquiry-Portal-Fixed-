@@ -1,39 +1,33 @@
-import React, { useState, useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import API from '../api/axios';
+import Icon from '../components/Icon';
 
 const EMAIL_REGEX = /^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*\.[a-zA-Z]{2,}$/;
 
 export default function Login({ onLogin }) {
-  const [isSignUp,      setIsSignUp]      = useState(false);
-  const [name,          setName]          = useState('');
-  const [email,         setEmail]         = useState('');
-  const [password,      setPassword]      = useState('');
-  const [showPassword,  setShowPassword]  = useState(false);
-  const [error,         setError]         = useState('');
-  const [loading,       setLoading]       = useState(false);
+  const [isSignUp, setIsSignUp] = useState(false);
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
 
   const passwordCriteria = useMemo(() => [
-    { id: 'len',   label: 'At least 8 characters',       met: password.length >= 8 },
-    { id: 'upper', label: '1 uppercase letter (A-Z)',    met: /[A-Z]/.test(password) },
-    { id: 'lower', label: '1 lowercase letter (a-z)',    met: /[a-z]/.test(password) },
-    { id: 'num',   label: '1 number (0-9)',              met: /[0-9]/.test(password) },
-    { id: 'spec',  label: '1 special character (!@#$..)', met: /[^A-Za-z0-9]/.test(password) },
+    { id: 'len', label: '8+ characters', met: password.length >= 8 },
+    { id: 'upper', label: 'Uppercase letter', met: /[A-Z]/.test(password) },
+    { id: 'lower', label: 'Lowercase letter', met: /[a-z]/.test(password) },
+    { id: 'num', label: 'One number', met: /[0-9]/.test(password) },
+    { id: 'spec', label: 'Special character', met: /[^A-Za-z0-9]/.test(password) },
   ], [password]);
-
-  const metCount = passwordCriteria.filter(c => c.met).length;
-  const isPasswordValid = metCount === 5;
-
-  const strength = useMemo(() => {
-    if (!password) return { label: '', percent: 0, color: '#e0e0e0' };
-    if (metCount <= 2) return { label: 'Weak', percent: 25, color: '#e74c3c' };
-    if (metCount === 3) return { label: 'Fair', percent: 50, color: '#f39c12' };
-    if (metCount === 4) return { label: 'Good', percent: 75, color: '#3498db' };
-    return { label: 'Strong', percent: 100, color: '#27ae60' };
-  }, [password, metCount]);
+  const metCount = passwordCriteria.filter(item => item.met).length;
+  const strength = metCount <= 2 ? { label: 'Weak', color: '#d95d68' }
+    : metCount === 3 ? { label: 'Fair', color: '#c98a2c' }
+      : metCount === 4 ? { label: 'Good', color: '#6685d5' }
+        : { label: 'Strong', color: '#198b69' };
 
   async function handleLogin(e) {
-    e.preventDefault();
-    setError(''); setLoading(true);
+    e.preventDefault(); setError(''); setLoading(true);
     try {
       const res = await API.post('/api/auth/login', { email: email.trim(), password });
       localStorage.setItem('token', res.data.token);
@@ -41,36 +35,19 @@ export default function Login({ onLogin }) {
       onLogin(res.data.user);
     } catch (err) {
       setError(err.response?.data?.error || 'Login failed');
-    } finally {
-      setLoading(false);
-    }
+    } finally { setLoading(false); }
   }
 
   async function handleRegister(e) {
-    e.preventDefault();
-    setError('');
-
+    e.preventDefault(); setError('');
     const trimmedEmail = email.trim();
     if (!trimmedEmail || !EMAIL_REGEX.test(trimmedEmail)) {
-      setError('Please enter a valid email address (e.g. name@example.com or user@domain.in).');
-      return;
+      setError('Please enter a valid email address.'); return;
     }
-
-    if (!isPasswordValid) {
-      if (password.length < 8) {
-        setError('Password must be at least 8 characters long.');
-      } else if (!/[A-Z]/.test(password)) {
-        setError('Password must contain at least one uppercase letter (A-Z).');
-      } else if (!/[a-z]/.test(password)) {
-        setError('Password must contain at least one lowercase letter (a-z).');
-      } else if (!/[0-9]/.test(password)) {
-        setError('Password must contain at least one number (0-9).');
-      } else {
-        setError('Password must contain at least one special character (e.g. !@#$%^&*).');
-      }
-      return;
+    if (metCount !== 5) {
+      const failed = passwordCriteria.find(item => !item.met);
+      setError(`Password must include ${failed?.label.toLowerCase() || 'all required character types'}.`); return;
     }
-
     setLoading(true);
     try {
       const res = await API.post('/api/auth/register', { name: name.trim(), email: trimmedEmail, password });
@@ -79,212 +56,45 @@ export default function Login({ onLogin }) {
       onLogin(res.data.user);
     } catch (err) {
       setError(err.response?.data?.error || 'Registration failed');
-    } finally {
-      setLoading(false);
-    }
+    } finally { setLoading(false); }
   }
 
+  function toggleMode() { setError(''); setIsSignUp(value => !value); }
+
   return (
-    <div style={S.page}>
-      <style>{`
-        @keyframes fadeIn { from {opacity:0; transform:translateY(8px);} to {opacity:1; transform:translateY(0);} }
-        .ep-input:focus { outline:none; border-color:#6c63ff !important; box-shadow:0 0 0 3px rgba(108,99,255,.15); }
-        .ep-fade { animation: fadeIn .35s ease; }
-      `}</style>
-
-      <div style={S.card}>
-        {/* LEFT: form panel */}
-        <div style={S.left}>
-          <div style={S.brand}>Enquiry Portal</div>
-
-          <div key={isSignUp ? 'su' : 'si'} className="ep-fade" style={{ width: '100%' }}>
-            <h2 style={S.heading}>{isSignUp ? 'Create Account' : 'Welcome Back'}</h2>
-            <p style={S.subheading}>
-              {isSignUp ? 'Sign up to raise and track your enquiries' : 'Log in to your account'}
-            </p>
-
-            {error && <div style={S.error}>{error}</div>}
-
-            <form onSubmit={isSignUp ? handleRegister : handleLogin}>
-              {isSignUp && (
-                <div style={S.field}>
-                  <label style={S.label}>Full Name</label>
-                  <input className="ep-input" style={S.input} value={name}
-                    onChange={e => setName(e.target.value)} required placeholder="e.g. Rahul Sharma"/>
-                </div>
-              )}
-
-              <div style={S.field}>
-                <label style={S.label}>Email Address</label>
-                <input className="ep-input" style={S.input} type="email" value={email}
-                  onChange={e => setEmail(e.target.value)} required placeholder="you@example.com"/>
-              </div>
-
-              <div style={S.field}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <label style={S.label}>Password</label>
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    style={{
-                      background: 'none',
-                      border: 'none',
-                      color: '#6c63ff',
-                      fontSize: 11,
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                      padding: 0,
-                      marginBottom: 6,
-                    }}
-                  >
-                    {showPassword ? 'Hide' : 'Show'}
-                  </button>
-                </div>
-                <input
-                  className="ep-input"
-                  style={S.input}
-                  type={showPassword ? 'text' : 'password'}
-                  value={password}
-                  onChange={e => setPassword(e.target.value)}
-                  required
-                  placeholder={isSignUp ? 'Min. 8 characters with upper, number, symbol' : '********'}
-                />
-
-                {isSignUp && (
-                  <div style={{ marginTop: 7 }}>
-                    <div style={{
-                      height: 4,
-                      width: '100%',
-                      background: '#ede7dd',
-                      borderRadius: 4,
-                      overflow: 'hidden',
-                      marginBottom: 5,
-                    }}>
-                      <div style={{
-                        height: '100%',
-                        width: `${strength.percent}%`,
-                        background: strength.color,
-                        transition: 'all 0.3s ease',
-                      }} />
-                    </div>
-
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, marginBottom: 6 }}>
-                      <span style={{ color: '#8882a4' }}>Password Strength:</span>
-                      <strong style={{ color: strength.color }}>{strength.label || 'Required'}</strong>
-                    </div>
-
-                    <div style={{
-                      display: 'grid',
-                      gridTemplateColumns: '1fr 1fr',
-                      gap: '3px 6px',
-                      fontSize: 10.5,
-                      background: '#f8f4ec',
-                      padding: '7px 10px',
-                      borderRadius: 8,
-                      border: '1px solid #ece4d7',
-                    }}>
-                      {passwordCriteria.map(c => (
-                        <div key={c.id} style={{
-                          color: c.met ? '#27ae60' : '#888195',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 4,
-                          fontWeight: c.met ? 600 : 400,
-                        }}>
-                          <span>{c.met ? '✓' : '○'}</span>
-                          <span>{c.label}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {!isSignUp && (
-                <div style={S.demoBox}>
-                  <strong>Admin demo:</strong> admin@portal.com / admin123
-                </div>
-              )}
-
-              <button type="submit" style={S.submitBtn} disabled={loading}>
-                {loading ? 'Please wait...' : (isSignUp ? 'Create Account' : 'Log in')}
-              </button>
-            </form>
-          </div>
+    <div className="login-page">
+      <section className="login-brand-panel">
+        <div className="login-brand-top">
+          <div className="login-brand-lockup"><span className="brand-mark"><Icon name="fileCheck" size={20}/></span><span><strong>EnquiryFlow</strong><small>SMART ENQUIRY CRM</small></span></div>
         </div>
-
-        {/* RIGHT: switch panel */}
-        <div style={{ ...S.right, ...(isSignUp ? S.rightSignUp : {}) }}>
-          <div key={isSignUp ? 'right-su' : 'right-si'} className="ep-fade">
-            <h1 style={S.getStarted}>{isSignUp ? 'Welcome!' : 'Hello!'}</h1>
-            <p style={S.rightText}>
-              {isSignUp ? 'Already have an account?' : "Don't have an account yet?"}
-            </p>
-            <button style={S.switchBtn} onClick={() => { setError(''); setIsSignUp(!isSignUp); }}>
-              {isSignUp ? 'Log in' : 'Sign up'}
-            </button>
-          </div>
+        <div className="login-brand-copy">
+          <div className="login-kicker">A clearer way to stay connected</div>
+          <h1>Every enquiry.<br/>Handled with care.</h1>
+          <p>Bring your customer conversations, follow-ups and insights together in one calm, focused workspace.</p>
+          <div className="login-points"><span><i>✓</i> AI-assisted insights</span><span><i>✓</i> Customer conversations</span><span><i>✓</i> Follow-ups in view</span></div>
         </div>
-      </div>
+        <div className="login-brand-foot">Thoughtful support starts with a better overview.</div>
+      </section>
+
+      <section className="login-form-panel">
+        <div className="login-form-wrap">
+          <div className="login-mobile-brand"><span className="brand-mark"><Icon name="fileCheck" size={18}/></span><strong>EnquiryFlow</strong></div>
+          <h2>{isSignUp ? 'Create your account' : 'Welcome back'}</h2>
+          <p className="login-subtitle">{isSignUp ? 'Set up your workspace access in a few steps.' : 'Sign in to continue to your workspace.'}</p>
+
+          {error && <div className="alert alert-danger py-2" role="alert">{error}</div>}
+
+          <form onSubmit={isSignUp ? handleRegister : handleLogin}>
+            {isSignUp && <div className="mb-3"><label className="form-label" htmlFor="login-name">Full name</label><input id="login-name" className="form-control" value={name} onChange={e => setName(e.target.value)} required autoComplete="name" placeholder="Your name"/></div>}
+            <div className="mb-3"><label className="form-label" htmlFor="login-email">Email address</label><input id="login-email" className="form-control" type="email" value={email} onChange={e => setEmail(e.target.value)} required autoComplete="email" placeholder="you@example.com"/></div>
+            <div className="mb-2"><label className="form-label" htmlFor="login-password">Password</label><div className="login-input-wrap"><input id="login-password" className="form-control" type={showPassword ? 'text' : 'password'} value={password} onChange={e => setPassword(e.target.value)} required autoComplete={isSignUp ? 'new-password' : 'current-password'} placeholder="Enter your password"/><button className="login-show-password" type="button" onClick={() => setShowPassword(value => !value)} aria-label={showPassword ? 'Hide password' : 'Show password'}>{showPassword ? 'Hide' : 'Show'}</button></div></div>
+            {isSignUp && password && <div><div className="password-meter"><span style={{ width: `${metCount * 20}%`, background: strength.color }}/></div><div style={{ color: strength.color, fontSize: 9, fontWeight: 700 }}>{strength.label}</div><div className="password-rules">{passwordCriteria.map(item => <span key={item.id} className={item.met ? 'met' : ''}>{item.met ? '✓' : '○'} {item.label}</span>)}</div></div>}
+            {!isSignUp && <div className="login-demo"><strong>Admin demo:</strong> admin@portal.com / admin@123</div>}
+            <button type="submit" className="btn btn-primary login-submit" disabled={loading}>{loading ? 'Please wait…' : isSignUp ? 'Create account' : 'Sign in'}</button>
+          </form>
+          <div className="login-switch">{isSignUp ? 'Already have an account?' : 'New to EnquiryFlow?'} <button type="button" onClick={toggleMode}>{isSignUp ? 'Sign in' : 'Create account'}</button></div>
+        </div>
+      </section>
     </div>
   );
 }
-
-const S = {
-  page: {
-    minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center',
-    background: '#f0f2f5', fontFamily: "'Inter', system-ui, sans-serif", padding: 16,
-  },
-  card: {
-    display: 'flex', width: '100%', maxWidth: 840, minHeight: 540,
-    borderRadius: 24, overflow: 'hidden', boxShadow: '0 20px 60px rgba(0,0,0,.12)',
-    background: '#fdf6ec', flexWrap: 'wrap',
-  },
-  left: {
-    flex: '1 1 360px', padding: '34px 42px', display: 'flex', flexDirection: 'column',
-    justifyContent: 'center', position: 'relative',
-  },
-  brand: {
-    position: 'absolute', top: 22, left: 42, fontWeight: 700, color: '#6c63ff', fontSize: 15,
-  },
-  heading: { color: '#6c63ff', fontWeight: 800, fontSize: 26, marginBottom: 4 },
-  subheading: { color: '#9089b5', fontSize: 13, marginBottom: 18 },
-  error: {
-    background: '#fde2e2', color: '#c0392b', borderRadius: 8, padding: '8px 12px',
-    fontSize: 13, marginBottom: 14,
-  },
-  field: { marginBottom: 13 },
-  label: { display: 'block', fontSize: 12, fontWeight: 700, color: '#6c63ff', marginBottom: 5 },
-  input: {
-    width: '100%', padding: '10px 14px', borderRadius: 10,
-    border: '1.5px solid #e6dfd3', background: '#fffdf9',
-    fontSize: 14, color: '#444', transition: 'all .15s',
-  },
-  demoBox: {
-    background: '#fff3e0', color: '#a3700a', borderRadius: 8, padding: '8px 12px',
-    fontSize: 12, marginBottom: 16,
-  },
-  submitBtn: {
-    width: '100%', padding: '13px', borderRadius: 12, border: 'none',
-    background: '#7c75ff', color: '#fff', fontWeight: 700, fontSize: 15,
-    cursor: 'pointer', boxShadow: '0 8px 20px rgba(124,117,255,.35)',
-  },
-  right: {
-    flex: '1 1 260px', minHeight: 280,
-    background: 'linear-gradient(135deg, #6c63ff 0%, #5347d6 100%)',
-    display: 'flex', alignItems: 'center', justifyContent: 'center',
-    flexDirection: 'column', textAlign: 'center', padding: 40,
-    borderRadius: '50% 0 0 50% / 60% 0 0 40%',
-    transition: 'border-radius .3s',
-  },
-  rightSignUp: {
-    borderRadius: '0 50% 50% 0 / 0 60% 40% 0',
-  },
-  getStarted: { color: '#ffb74d', fontWeight: 800, fontSize: 36, marginBottom: 14 },
-  rightText: { color: 'rgba(255,255,255,.85)', fontSize: 13, marginBottom: 18 },
-  switchBtn: {
-    padding: '11px 32px', borderRadius: 30, border: '2px solid #ffb74d',
-    background: 'transparent', color: '#ffb74d', fontWeight: 700, fontSize: 14,
-    cursor: 'pointer',
-  },
-};

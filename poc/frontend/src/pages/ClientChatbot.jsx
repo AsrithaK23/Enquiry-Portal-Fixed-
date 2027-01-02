@@ -1,347 +1,110 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import API from '../api/axios';
+import Icon from '../components/Icon';
 
-const BADGE = { New:'primary','In Discussion':'warning',Quoted:'secondary',Closed:'success',Dropped:'danger' };
-const PRI   = { High:'danger', Medium:'warning', Low:'success' };
+const STATUS_CLASS = { New: 'status-new', 'In Discussion': 'status-discussion', Quoted: 'status-quoted', Closed: 'status-closed', Dropped: 'status-dropped' };
+const PRIORITY_CLASS = { High: 'priority-high', Medium: 'priority-medium', Low: 'priority-low' };
 const SUPPORT_EMAIL = 'nas4.crm@gmail.com';
 
 export default function ClientChatbot({ user }) {
-  const [messages,  setMessages]  = useState([]);
-  const [input,     setInput]     = useState('');
+  const [messages, setMessages] = useState([]);
+  const [input, setInput] = useState('');
   const [sessionId, setSessionId] = useState(null);
-  const [state,     setState]     = useState('identify');
-  const [context,   setContext]   = useState({});
-  const [loading,   setLoading]   = useState(false);
-  const [started,   setStarted]   = useState(false);
+  const [state, setState] = useState('identify');
+  const [context, setContext] = useState({});
+  const [loading, setLoading] = useState(false);
+  const [started, setStarted] = useState(false);
   const [myEnquiries, setMyEnquiries] = useState(null);
   const bottomRef = useRef(null);
+  const inputRef = useRef(null);
 
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
+  useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages, loading]);
 
-  // ── Load "My Enquiries" side panel ──────────────────────────────────
   const loadMyEnquiries = useCallback(() => {
     if (!user?.client_id) { setMyEnquiries([]); return; }
-    API.get(`/api/clients/${user.client_id}/enquiries`)
-      .then(r => setMyEnquiries(r.data.enquiries || []))
-      .catch(() => setMyEnquiries([]));
+    API.get(`/api/clients/${user.client_id}/enquiries`).then(response => setMyEnquiries(response.data.enquiries || [])).catch(() => setMyEnquiries([]));
   }, [user]);
-
   useEffect(() => { loadMyEnquiries(); }, [loadMyEnquiries]);
 
-async function startChat() {
-  setLoading(true);
+  function now() { return new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }); }
 
-  try {
-    const res = await API.post('/api/chat/start', {
-      client_id: user.client_id,
-      user_name: user.name,
-    });
-
-    setSessionId(res.data.session_id);
-    setState(res.data.state);
-    setContext(res.data.context || {});
-    setMessages([
-      {
-        sender: 'bot',
-        message: res.data.message,
-        time: now(),
-      },
-    ]);
-    setStarted(true);
-  } catch {
-    setMessages([
-      {
-        sender: 'bot',
-        message: 'Could not connect. Is the backend running?',
-        time: now(),
-      },
-    ]);
-    setStarted(true);
-  }
-
-  setLoading(false);
-}
-
-  async function sendMessage(e) {
-    e?.preventDefault();
-    if (!input.trim() || loading) return;
-
-    const userText = input.trim();
-    setInput('');
-    setMessages(m => [...m, { sender: 'user', message: userText, time: now() }]);
+  async function startChat() {
     setLoading(true);
-
     try {
-      const res = await API.post('/api/chat/message', {
-        session_id: sessionId, message: userText, state, context,
-      });
-      setState(res.data.state);
-      setContext(res.data.context || {});
-      setMessages(m => [...m, { sender: 'bot', message: res.data.message, time: now() }]);
-
-      if (res.data.enquiry_id) {
-        loadMyEnquiries();
-      }
+      const response = await API.post('/api/chat/start', { client_id: user.client_id, user_name: user.name });
+      setSessionId(response.data.session_id); setState(response.data.state); setContext(response.data.context || {});
+      setMessages([{ sender: 'bot', message: response.data.message, time: now() }]); setStarted(true);
+      setTimeout(() => inputRef.current?.focus(), 50);
     } catch {
-      setMessages(m => [...m, { sender: 'bot', message: '⚠️ Something went wrong on my end — please try again in a moment.', time: now() }]);
-    }
-    setLoading(false);
+      setMessages([{ sender: 'bot', message: 'Could not connect right now. Please try again in a moment.', time: now() }]); setStarted(true);
+    } finally { setLoading(false); }
   }
 
-  function now() {
-    return new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+  async function sendMessage(event) {
+    event?.preventDefault();
+    if (!input.trim() || loading) return;
+    const userText = input.trim(); setInput('');
+    setMessages(current => [...current, { sender: 'user', message: userText, time: now() }]); setLoading(true);
+    try {
+      const response = await API.post('/api/chat/message', { session_id: sessionId, message: userText, state, context });
+      setState(response.data.state); setContext(response.data.context || {});
+      setMessages(current => [...current, { sender: 'bot', message: response.data.message, time: now() }]);
+      if (response.data.enquiry_id) loadMyEnquiries();
+    } catch { setMessages(current => [...current, { sender: 'bot', message: 'Something went wrong on my end. Please try again in a moment.', time: now() }]); }
+    finally { setLoading(false); }
   }
 
-  // Quick-reply pills per state
   const quickReplies = {
     returning: ['Raise a new enquiry', 'Check status'],
-    confirm:   ['yes', 'no'],
-    done:      ['Raise another enquiry', 'Check status'],
+    confirm: ['yes', 'no'],
+    done: ['Raise another enquiry', 'Check status'],
   };
 
-  function pillClick(text) {
-    if (text === 'Raise a new enquiry') return submitDirect('I want to raise a new enquiry');
-    if (text === 'Check status')        return submitDirect('What is the status of my enquiries?');
-    return submitDirect(text);
-  }
-
-  // Send a value directly (used by quick-reply pills)
   async function submitDirect(text) {
     if (loading) return;
-    setMessages(m => [...m, { sender: 'user', message: text, time: now() }]);
-    setLoading(true);
+    setMessages(current => [...current, { sender: 'user', message: text, time: now() }]); setLoading(true);
     try {
-      const res = await API.post("/api/chat/message", {
-        session_id: sessionId,
-        message: text,
-        state: state,
-        context: context,
-      });
-      setState(res.data.state);
-      setContext(res.data.context || {});
-      setMessages(m => [...m, { sender: 'bot', message: res.data.message, time: now() }]);
-      if (res.data.enquiry_id) loadMyEnquiries();
-    } catch {
-      setMessages(m => [...m, { sender: 'bot', message: '⚠️ Something went wrong — please try again.', time: now() }]);
-    }
-    setLoading(false);
+      const response = await API.post('/api/chat/message', { session_id: sessionId, message: text, state, context });
+      setState(response.data.state); setContext(response.data.context || {});
+      setMessages(current => [...current, { sender: 'bot', message: response.data.message, time: now() }]);
+      if (response.data.enquiry_id) loadMyEnquiries();
+    } catch { setMessages(current => [...current, { sender: 'bot', message: 'Something went wrong. Please try again.', time: now() }]); }
+    finally { setLoading(false); }
   }
 
   function formatText(text) {
-    return text.split('\n').map((line, li) => (
-      <div key={li}>
-        {line.split('**').map((part, i) =>
-          i % 2 === 1 ? <strong key={i}>{part}</strong> : part
-        )}
-      </div>
-    ));
+    return (text || '').split('\n').map((line, lineIndex) => <div key={lineIndex}>{line.split('**').map((part, index) => index % 2 ? <strong key={index}>{part}</strong> : part)}</div>);
   }
 
-  function renderMessage(msg, i) {
-    const isBot = msg.sender === 'bot';
-    return (
-      <div key={i} className={`d-flex mb-2 ${isBot ? 'justify-content-start' : 'justify-content-end'}`}>
-        {isBot && <div style={S.botAvatar}>E</div>}
-        <div style={{ ...(isBot ? S.botBubble : S.userBubble), maxWidth: '78%' }}>
-          {formatText(msg.message)}
-          <div style={{ fontSize: 10, opacity: .55, marginTop: 4, textAlign: isBot ? 'left' : 'right' }}>
-            {msg.time}
-          </div>
-        </div>
-      </div>
-    );
+  function renderMessage(message, index) {
+    const isBot = message.sender === 'bot';
+    return <div key={`${index}-${message.time}`} className={`chat-message ${isBot ? 'bot' : 'user'}`} role="listitem">{isBot && <span className="chat-mini-avatar">E</span>}<div className="chat-bubble">{formatText(message.message)}<span className="chat-time">{message.time}</span></div></div>;
   }
+
+  const suggestions = quickReplies[state] || ['Raise a new enquiry', 'Check status'];
 
   return (
-    <div className="container-fluid py-3">
-      <div className="row g-3">
-
-        {/* ── CHAT (Messenger style) ── */}
-        <div className="col-lg-7">
-          <div style={S.card}>
-            {/* Header */}
-            <div style={S.header}>
-              <div style={S.headerAvatar}>E</div>
-              <div className="flex-grow-1">
-                <div style={{ fontWeight: 700, fontSize: 15 }}>Eva</div>
-                <div style={{ fontSize: 11, opacity: .85 }}>
-                  {loading ? 'typing…' : 'Online · Enquiry Portal Assistant'}
-                </div>
-              </div>
-            </div>
-
-            {/* Messages */}
-            <div style={S.messages}>
-              {!started ? (
-                <div className="text-center py-5">
-                  <div style={S.headerAvatar2}>E</div>
-                  <h6 className="mt-3 mb-1">Chat with Eva</h6>
-                  <p className="small text-muted">Your AI assistant for enquiries &amp; support</p>
-                  <button className="btn btn-primary" onClick={startChat} disabled={loading}>
-                    {loading ? 'Connecting…' : 'Start Chat'}
-                  </button>
-                </div>
-              ) : (
-                <>
-                  {messages.map(renderMessage)}
-                  {loading && (
-                    <div className="d-flex mb-2">
-                      <div style={S.botAvatar}>E</div>
-                      <div style={{ ...S.botBubble, padding: '10px 16px' }}>
-                        <span style={S.typingDot}>●</span>
-                        <span style={{ ...S.typingDot, animationDelay: '.15s' }}>●</span>
-                        <span style={{ ...S.typingDot, animationDelay: '.3s' }}>●</span>
-                      </div>
-                    </div>
-                  )}
-                  <div ref={bottomRef}/>
-                </>
-              )}
-            </div>
-
-            {/* Quick reply pills */}
-            {started && quickReplies[state] && !loading && (
-              <div style={S.pillRow}>
-                {quickReplies[state].map(q => (
-                  <button key={q} style={S.pill} onClick={() => pillClick(q)}>{q}</button>
-                ))}
-              </div>
-            )}
-
-            {/* Input */}
-            {started && (
-              <form onSubmit={sendMessage} style={S.inputRow}>
-                <input
-                  style={S.input}
-                  value={input}
-                  onChange={e => setInput(e.target.value)}
-                  placeholder={state === 'done' ? 'Type "menu" for options…' : 'Type a message…'}
-                  disabled={loading}
-                  autoFocus
-                />
-                <button style={S.sendBtn} type="submit" disabled={loading || !input.trim()}>
-                  ➤
-                </button>
-              </form>
-            )}
+    <div className="chat-page">
+      <div className="page-heading"><div><div className="page-eyebrow">Customer support</div><h1>Eva AI support</h1><p>Get help, raise a request or check on an existing enquiry.</p></div><span className="chat-page-status"><Icon name="check" size={14}/> Support available</span></div>
+      <div className="chat-layout">
+        <section className="chat-card" aria-label="Conversation with Eva">
+          <header className="chat-head"><div className="eva-avatar">E</div><div className="chat-head-copy"><strong>Eva</strong><span>{loading ? 'Eva is typing…' : 'Online · Enquiry Portal assistant'}</span></div><span className="chat-head-tag">AI SUPPORT</span></header>
+          <div className="chat-messages" role="list" aria-live="polite">
+            {!started ? <div className="chat-welcome"><div className="eva-avatar"><Icon name="spark" size={19}/></div><h2>Hi {user.name?.split(' ')[0] || 'there'}, I’m Eva.</h2><p>I can help you raise a new enquiry or find an update on a request you’ve already sent.</p><button className="crm-btn" onClick={startChat} disabled={loading}>{loading ? 'Connecting…' : 'Start a conversation'}</button></div> : <>{messages.map(renderMessage)}{loading && <div className="chat-message bot"><span className="chat-mini-avatar">E</span><div className="chat-bubble"><span className="typing-indicator" aria-label="Eva is typing"><i/><i/><i/></span></div></div>}<div ref={bottomRef}/></>}
           </div>
-          <style>{`
-            @keyframes blink { 0%,80%,100% {opacity:.2;} 40% {opacity:1;} }
-          `}</style>
-        </div>
+          {started && <div className="chat-quick" aria-label="Suggested actions">{suggestions.map(reply => <button key={reply} onClick={() => submitDirect(reply)} disabled={loading}>{reply}</button>)}</div>}
+          {started && <form className="chat-compose" onSubmit={sendMessage}><input ref={inputRef} value={input} onChange={event => setInput(event.target.value)} placeholder={state === 'done' ? 'Type “menu” for options…' : 'Write a message…'} disabled={loading} aria-label="Message Eva"/><button className="chat-send" type="submit" disabled={loading || !input.trim()} aria-label="Send message"><Icon name="send" size={17}/></button></form>}
+        </section>
 
-        {/* ── MY ENQUIRIES SIDE PANEL ── */}
-        <div className="col-lg-5">
-          <div className="card">
-            <div className="card-header bg-dark text-white py-2 d-flex justify-content-between align-items-center">
-              <strong>My Enquiries</strong>
-              <button className="btn btn-sm btn-outline-light" onClick={loadMyEnquiries}>Refresh</button>
-            </div>
-            <div className="card-body p-2" style={{ maxHeight: 560, overflowY: 'auto' }}>
-              {myEnquiries === null && <p className="text-muted small mb-0">Loading...</p>}
-              {myEnquiries?.length === 0 && (
-                <p className="text-muted small mb-0">
-                  No enquiries yet. Chat with Eva to raise your first one — it'll show up here.
-                </p>
-              )}
-              {myEnquiries?.map(e => (
-                <div key={e.id} className="border rounded p-2 mb-2">
-                  <div className="d-flex justify-content-between align-items-start mb-1">
-                    <strong className="small">#{e.id} · {e.category}</strong>
-                    <span className={`badge bg-${BADGE[e.status]||'secondary'}`}>{e.status}</span>
-                  </div>
-                  <div className="small text-muted mb-1">{e.ai_summary || e.description.slice(0,80)}</div>
-                  <div className="d-flex justify-content-between small">
-                    <span className={`badge bg-${PRI[e.priority]||'secondary'}`}>{e.priority}</span>
-                    <span className="text-muted">{e.created_at}</span>
-                  </div>
-                  {e.follow_up_date && (
-                    <div className="small text-muted mt-1">Next follow-up: {e.follow_up_date}</div>
-                  )}
-                  {e.notes && (
-                    <div className="small mt-1" style={{ background:'#f8f9fa', borderRadius:6, padding:'4px 8px' }}>
-                      <strong>Note from team:</strong> {e.notes}
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Email channel info */}
-          <div className="card mt-3">
-            <div className="card-header py-2"><strong>Prefer email?</strong></div>
-            <div className="card-body p-2 small text-muted">
-              You can also email us directly at{' '}
-              <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a> — our system
-              automatically reads incoming emails, creates an enquiry on your behalf,
-              and replies with your enquiry ID. Anything you email us will also
-              appear in this list.
-            </div>
-          </div>
-        </div>
-
+        <aside className="chat-aside">
+          <section className="crm-card my-enquiries-card"><div className="crm-card-head"><div><h2>My enquiries</h2><p>Your recent requests and status</p></div><button className="row-action" onClick={loadMyEnquiries} aria-label="Refresh enquiries" title="Refresh"><Icon name="refresh" size={14}/></button></div><div className="my-enquiries-body">
+            {myEnquiries === null && <div className="empty-state"><span>Loading your enquiries…</span></div>}
+            {myEnquiries?.length === 0 && <div className="empty-state"><strong>No enquiries yet</strong><span>Start a conversation with Eva to create your first request.</span></div>}
+            {myEnquiries?.map(enquiry => <article className="my-enquiry" key={enquiry.id}><div className="enquiry-card-top"><span className="crm-id">#{enquiry.id} · {enquiry.category}</span><span className={`crm-badge ${STATUS_CLASS[enquiry.status] || 'status-new'}`}>{enquiry.status}</span></div><p>{enquiry.ai_summary || (enquiry.description || '').slice(0, 100)}</p><div className="enquiry-card-foot"><span className={`crm-badge ${PRIORITY_CLASS[enquiry.priority] || 'priority-low'}`}>{enquiry.priority || '—'}</span><span>{enquiry.created_at || '—'}</span></div>{enquiry.follow_up_date && <div className="enquiry-follow-up"><Icon name="calendar" size={12}/> Follow-up {enquiry.follow_up_date}</div>}{enquiry.notes && <div className="client-note"><strong>Team note</strong> {enquiry.notes}</div>}</article>)}
+          </div></section>
+          <div className="email-preference"><strong>Prefer email?</strong><br/>Write to <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>. Incoming emails are added to your enquiry list.</div>
+        </aside>
       </div>
     </div>
   );
 }
-
-const S = {
-  card: {
-    background: '#fff', borderRadius: 14, overflow: 'hidden',
-    boxShadow: '0 4px 20px rgba(0,0,0,.06)', display: 'flex', flexDirection: 'column',
-    height: 640,
-  },
-  header: {
-    display: 'flex', alignItems: 'center', gap: 10,
-    background: 'linear-gradient(135deg,#6c63ff,#5347d6)', color: '#fff', padding: '12px 16px',
-  },
-  headerAvatar: {
-    width: 36, height: 36, borderRadius: '50%', background: 'rgba(255,255,255,.2)',
-    display: 'grid', placeItems: 'center', fontWeight: 700, fontSize: 16, flexShrink: 0,
-  },
-  headerAvatar2: {
-    width: 56, height: 56, borderRadius: '50%', background: '#6c63ff', color: '#fff',
-    display: 'grid', placeItems: 'center', fontWeight: 700, fontSize: 22, margin: '0 auto',
-  },
-  messages: {
-    flex: 1, overflowY: 'auto', padding: '14px 14px 6px', background: '#f5f6fa',
-  },
-  botAvatar: {
-    width: 28, height: 28, borderRadius: '50%', background: '#6c63ff', color: '#fff',
-    display: 'grid', placeItems: 'center', fontWeight: 700, fontSize: 12,
-    marginRight: 8, flexShrink: 0, alignSelf: 'flex-end',
-  },
-  botBubble: {
-    background: '#fff', borderRadius: '14px 14px 14px 4px', padding: '10px 14px',
-    fontSize: 13.5, lineHeight: 1.55, boxShadow: '0 1px 2px rgba(0,0,0,.06)', whiteSpace: 'pre-wrap',
-  },
-  userBubble: {
-    background: '#6c63ff', color: '#fff', borderRadius: '14px 14px 4px 14px',
-    padding: '10px 14px', fontSize: 13.5, lineHeight: 1.55, whiteSpace: 'pre-wrap',
-  },
-  pillRow: {
-    display: 'flex', gap: 8, padding: '8px 14px', flexWrap: 'wrap',
-    borderTop: '1px solid #eee', background: '#fff',
-  },
-  pill: {
-    border: '1.5px solid #6c63ff', color: '#6c63ff', background: '#fff',
-    borderRadius: 20, padding: '6px 16px', fontSize: 12.5, fontWeight: 600, cursor: 'pointer',
-  },
-  inputRow: {
-    display: 'flex', gap: 8, padding: 10, borderTop: '1px solid #eee', background: '#fff',
-  },
-  input: {
-    flex: 1, border: '1px solid #ddd', borderRadius: 24, padding: '10px 16px',
-    fontSize: 13.5, outline: 'none',
-  },
-  sendBtn: {
-    width: 40, height: 40, borderRadius: '50%', border: 'none',
-    background: '#6c63ff', color: '#fff', fontSize: 16, cursor: 'pointer', flexShrink: 0,
-  },
-  typingDot: {
-    display: 'inline-block', marginRight: 3, animation: 'blink 1.2s infinite', color: '#9089b5',
-  },
-};

@@ -1,195 +1,75 @@
 import React, { useEffect, useState } from 'react';
-import { useParams, useNavigate, Link } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import API from '../api/axios';
 import ActivityLog from '../components/ActivityLog';
+import Icon from '../components/Icon';
 
-const PRI    = { High:'danger', Medium:'warning', Low:'success' };
-const BADGE  = { New:'primary','In Discussion':'warning',Quoted:'secondary',Closed:'success',Dropped:'danger' };
-const STATUSES = ['New','In Discussion','Quoted','Closed','Dropped'];
+const PRIORITY_CLASS = { High: 'priority-high', Medium: 'priority-medium', Low: 'priority-low' };
+const STATUS_CLASS = { New: 'status-new', 'In Discussion': 'status-discussion', Quoted: 'status-quoted', Closed: 'status-closed', Dropped: 'status-dropped' };
+const STATUSES = ['New', 'In Discussion', 'Quoted', 'Closed', 'Dropped'];
 
 function getTodayLocal() {
-  const d = new Date();
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+  const date = new Date();
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
 export default function EditEnquiry() {
-  const { id }     = useParams();
-  const navigate   = useNavigate();
-  const [enq,       setEnq]       = useState(null);
-  const [form,      setForm]      = useState({ status:'', follow_up_date:'', notes:'' });
-  const [saved,     setSaved]     = useState(false);
+  const { id } = useParams();
+  const navigate = useNavigate();
+  const [enq, setEnq] = useState(null);
+  const [form, setForm] = useState({ status: '', follow_up_date: '', notes: '' });
+  const [saved, setSaved] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [formError, setFormError] = useState('');
-  const [genSum,    setGenSum]    = useState('');
+  const [genSum, setGenSum] = useState('');
   const [sumLoading, setSumLoading] = useState(false);
 
   useEffect(() => {
-    API.get(`/api/enquiries/${id}`)
-      .then(r => {
-        setEnq(r.data);
-        setForm({
-          status:         r.data.status,
-          follow_up_date: r.data.follow_up_date,
-          notes:          r.data.notes,
-        });
-      })
-      .catch(() => setLoadError('Could not load enquiry.'));
+    API.get(`/api/enquiries/${id}`).then(response => {
+      setEnq(response.data);
+      setForm({ status: response.data.status, follow_up_date: response.data.follow_up_date, notes: response.data.notes });
+    }).catch(() => setLoadError('Could not load enquiry.'));
   }, [id]);
 
-  function handleChange(e) {
-    const { name, value } = e.target;
-    setForm(f => ({ ...f, [name]: value }));
-  }
+  function handleChange(event) { const { name, value } = event.target; setForm(current => ({ ...current, [name]: value })); }
 
-  async function handleUpdate(e) {
-    e.preventDefault();
-    setFormError('');
-
-    const today = getTodayLocal();
-    if (form.follow_up_date && form.follow_up_date < today) {
-      setFormError('Follow-up date cannot be in the past. Please select today or a future date.');
-      return;
-    }
-
+  async function handleUpdate(event) {
+    event.preventDefault(); setFormError('');
+    if (form.follow_up_date && form.follow_up_date < getTodayLocal()) { setFormError('Follow-up date cannot be in the past.'); return; }
     try {
-      const r = await API.put(`/api/enquiries/${id}`, form);
-      setEnq(r.data);
-      setSaved(true);
-      setTimeout(() => setSaved(false), 2000);
-    } catch (err) {
-      const serverMsg = err.response?.data?.error || 'Update failed.';
-      setFormError(serverMsg);
-    }
+      const response = await API.put(`/api/enquiries/${id}`, form);
+      setEnq(response.data); setSaved(true); setTimeout(() => setSaved(false), 2000);
+    } catch (err) { setFormError(err.response?.data?.error || 'Update failed.'); }
   }
 
   async function generateSummary() {
     setSumLoading(true);
     try {
-      const r = await API.post(`/api/enquiries/${id}/summarise`);
-      setGenSum(r.data.ai_summary);
-      const r2 = await API.get(`/api/enquiries/${id}`);
-      setEnq(r2.data);
-    } catch {
-      setGenSum('Failed to generate summary.');
-    } finally {
-      setSumLoading(false);
-    }
+      const response = await API.post(`/api/enquiries/${id}/summarise`);
+      setGenSum(response.data.ai_summary);
+      const refreshed = await API.get(`/api/enquiries/${id}`);
+      setEnq(refreshed.data);
+    } catch { setGenSum('Failed to generate summary.'); }
+    finally { setSumLoading(false); }
   }
 
-  if (loadError) return <div className="alert alert-danger mt-3">{loadError}</div>;
-  if (!enq)  return <p className="mt-3 text-muted">Loading...</p>;
+  if (loadError) return <div className="alert alert-danger">{loadError}</div>;
+  if (!enq) return <div className="crm-card"><div className="crm-card-body" role="status">Loading enquiry…</div></div>;
 
   return (
-    <div>
-      <div className="d-flex justify-content-between align-items-center mb-3">
-        <button className="btn btn-sm btn-secondary" onClick={() => navigate('/enquiries')}>
-          ← Back to List
-        </button>
-        <h5 className="mb-0 text-muted">
-          Enquiry <span className="badge bg-secondary font-monospace" style={{ fontSize: '1rem' }}>#{enq.id}</span>
-        </h5>
-      </div>
-
-      <div className="row g-3">
-        <div className="col-md-7">
-
-          <div className="card mb-3">
-            <div className="card-header py-2 bg-dark text-white d-flex justify-content-between">
-              <strong>Client Information</strong>
-              {enq.client_id && (
-                <Link to={`/clients/${enq.client_id}`} className="text-white small">
-                  View Client Profile #{enq.client_id} →
-                </Link>
-              )}
-            </div>
-            <div className="card-body p-2">
-              <table className="table table-sm table-bordered mb-0">
-                <tbody>
-                  <tr><th>Name</th><td>{enq.customer_name}</td><th>Phone</th><td>{enq.phone||'—'}</td></tr>
-                  <tr><th>Email</th><td>{enq.email||'—'}</td><th>Source</th><td>{enq.source||'—'}</td></tr>
-                  <tr><th>Created</th><td>{enq.created_at}</td><th>Updated</th><td>{enq.updated_at}</td></tr>
-                  <tr>
-                    <th>Status</th>
-                    <td><span className={`badge bg-${BADGE[enq.status]||'secondary'}`}>{enq.status}</span></td>
-                    <th>Priority</th>
-                    <td><span className={`badge bg-${PRI[enq.priority]||'secondary'}`}>{enq.priority}</span></td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          <div className="card mb-3">
-            <div className="card-header py-2 bg-info text-white"><strong>🤖 AI Insights</strong></div>
-            <div className="card-body p-2">
-              <table className="table table-sm table-bordered mb-0">
-                <tbody>
-                  <tr><th>Category</th><td><span className="badge bg-dark">{enq.category}</span></td></tr>
-                  <tr><th>Priority</th><td><span className={`badge bg-${PRI[enq.priority]||'secondary'}`}>{enq.priority}</span></td></tr>
-                  <tr><th>AI Summary</th><td className="small">{genSum || enq.ai_summary || '—'}</td></tr>
-                </tbody>
-              </table>
-              <button className="btn btn-outline-info btn-sm mt-2" onClick={generateSummary} disabled={sumLoading}>
-                {sumLoading ? 'Generating...' : '✨ Re-generate AI Summary'}
-              </button>
-            </div>
-          </div>
-
-          <div className="card mb-3">
-            <div className="card-header py-2"><strong>Full Description</strong></div>
-            <div className="card-body">
-              <p className="small mb-0">{enq.description}</p>
-            </div>
-          </div>
-
-          <div className="card">
-            <div className="card-header py-2"><strong>Activity Timeline</strong></div>
-            <div className="card-body py-2">
-              <ActivityLog logs={enq.logs} />
-            </div>
-          </div>
+    <div className="edit-enquiry-page">
+      <div className="page-heading"><div><div className="page-eyebrow">Customer pipeline / enquiry #{enq.id}</div><h1>Enquiry details</h1><p>Review customer context, update progress and keep the team aligned.</p></div><div className="heading-actions"><Link className="crm-btn secondary" to="/enquiries">Back to enquiries</Link><span className={`crm-badge ${STATUS_CLASS[enq.status] || 'status-new'}`}>{enq.status}</span></div></div>
+      <div className="edit-grid">
+        <div className="edit-main-column">
+          <section className="crm-card"><div className="crm-card-head"><div><h2>Customer information</h2><p>Request #{enq.id} · Created {enq.created_at || '—'}</p></div>{enq.client_id && <Link className="crm-btn secondary compact" to={`/clients/${enq.client_id}`}>Client profile <Icon name="arrow" size={13}/></Link>}</div><div className="crm-card-body"><div className="enquiry-info-grid"><div><span>Customer</span><strong>{enq.customer_name}</strong></div><div><span>Email</span><strong>{enq.email || '—'}</strong></div><div><span>Phone</span><strong>{enq.phone || '—'}</strong></div><div><span>Source</span><strong>{enq.source || '—'}</strong></div><div><span>Category</span><strong>{enq.category || 'General'}</strong></div><div><span>Priority</span><strong><span className={`crm-badge ${PRIORITY_CLASS[enq.priority] || 'priority-low'}`}>{enq.priority || '—'}</span></strong></div></div></div></section>
+          <section className="crm-card"><div className="crm-card-head"><div><h2>Request description</h2><p>Customer-provided details</p></div></div><div className="crm-card-body"><p className="enquiry-description">{enq.description || 'No description provided.'}</p></div></section>
+          <section className="crm-card"><div className="crm-card-head"><div><h2>AI summary</h2><p>Quick context for your next response</p></div><span className="kpi-icon"><Icon name="spark" size={15}/></span></div><div className="crm-card-body"><p className="ai-summary-copy">{genSum || enq.ai_summary || 'No summary available yet.'}</p><button className="crm-btn secondary" onClick={generateSummary} disabled={sumLoading}>{sumLoading ? 'Generating…' : <><Icon name="refresh" size={14}/> Regenerate summary</>}</button></div></section>
+          <section className="crm-card"><div className="crm-card-head"><div><h2>Activity timeline</h2><p>Updates and customer touchpoints</p></div></div><div className="crm-card-body"><ActivityLog logs={enq.logs}/></div></section>
         </div>
-
-        <div className="col-md-5">
-          <div className="card">
-            <div className="card-header py-2 bg-success text-white"><strong>Update Enquiry</strong></div>
-            <div className="card-body">
-              {saved && <div className="alert alert-success py-1 small mb-2">✅ Saved!</div>}
-              {formError && <div className="alert alert-danger py-1 small mb-2">{formError}</div>}
-              <form onSubmit={handleUpdate}>
-
-                <div className="mb-2">
-                  <label className="form-label form-label-sm">Status</label>
-                  <select name="status" value={form.status} onChange={handleChange}
-                    className="form-select form-select-sm">
-                    {STATUSES.map(s => <option key={s}>{s}</option>)}
-                  </select>
-                </div>
-
-                <div className="mb-2">
-                  <label className="form-label form-label-sm">Next Action / Follow-up Date</label>
-                  <input name="follow_up_date" value={form.follow_up_date} onChange={handleChange}
-                    className="form-control form-control-sm" type="date" min={getTodayLocal()}/>
-                </div>
-
-                <div className="mb-3">
-                  <label className="form-label form-label-sm">Internal Notes / Remarks</label>
-                  <textarea name="notes" value={form.notes} onChange={handleChange}
-                    className="form-control form-control-sm" rows="6"
-                    placeholder="Add meeting notes, quoted amount, next steps..."/>
-                </div>
-
-                <button type="submit" className="btn btn-success btn-sm w-100">
-                  Save Changes
-                </button>
-              </form>
-            </div>
-          </div>
-        </div>
-
+        <aside className="crm-card edit-update-card"><div className="crm-card-head"><div><h2>Update enquiry</h2><p>Keep the pipeline current</p></div></div><div className="crm-card-body">
+          {saved && <div className="alert alert-success py-2">Changes saved.</div>}{formError && <div className="alert alert-danger py-2">{formError}</div>}
+          <form onSubmit={handleUpdate}><div className="mb-3"><label className="form-label" htmlFor="edit-status">Status</label><select id="edit-status" name="status" value={form.status} onChange={handleChange} className="form-select">{STATUSES.map(status => <option key={status}>{status}</option>)}</select></div><div className="mb-3"><label className="form-label" htmlFor="edit-follow-up">Next follow-up</label><input id="edit-follow-up" name="follow_up_date" value={form.follow_up_date} onChange={handleChange} className="form-control" type="date" min={getTodayLocal()}/></div><div className="mb-3"><label className="form-label" htmlFor="edit-notes">Internal notes</label><textarea id="edit-notes" name="notes" value={form.notes} onChange={handleChange} className="form-control" rows="6" placeholder="Meeting notes, next steps or quote context"/></div><div className="update-meta"><span>Last updated</span><strong>{enq.updated_at || '—'}</strong></div><button type="submit" className="crm-btn w-100"><Icon name="check" size={15}/> Save changes</button></form>
+        </div></aside>
       </div>
     </div>
   );

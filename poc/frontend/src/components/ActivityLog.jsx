@@ -1,16 +1,7 @@
 import React from 'react';
 
 export default function ActivityLog({ logs = [] }) {
-  if (!logs.length) return <p className="text-muted small">No activity yet.</p>;
+  if (!logs.length) return <div className="empty-state compact-empty"><strong>No activity yet</strong><span>Updates for this enquiry will appear here.</span></div>;
 
-  return (
-    <ul className="list-group list-group-flush">
-      {logs.map((log) => (
-        <li key={log.id} className="list-group-item px-0 py-1">
-          <small className="text-muted me-2">{log.created_at}</small>
-          <span className="small">{log.action}</span>
-        </li>
-      ))}
-    </ul>
-  );
+  return <ul className="activity-list">{logs.map(log => <li key={log.id}><time>{log.created_at}</time><span>{log.action}</span></li>)}</ul>;
 }

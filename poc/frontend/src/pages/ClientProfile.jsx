@@ -1,164 +1,45 @@
 import React, { useEffect, useState } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import API from '../api/axios';
+import Icon from '../components/Icon';
 
-const PRI   = { High:'danger', Medium:'warning', Low:'success' };
-const BADGE = { New:'primary','In Discussion':'warning',Quoted:'secondary',Closed:'success',Dropped:'danger' };
+const PRIORITY_CLASS = { High: 'priority-high', Medium: 'priority-medium', Low: 'priority-low' };
+const STATUS_CLASS = { New: 'status-new', 'In Discussion': 'status-discussion', Quoted: 'status-quoted', Closed: 'status-closed', Dropped: 'status-dropped' };
 
 export default function ClientProfile() {
-  const { id }   = useParams();
+  const { id } = useParams();
   const navigate = useNavigate();
-  const [data,  setData]  = useState(null);
+  const [data, setData] = useState(null);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    API.get(`/api/clients/${id}/enquiries`)
-      .then(r => setData(r.data))
-      .catch(() => setError('Could not load client profile.'));
+    API.get(`/api/clients/${id}/enquiries`).then(response => setData(response.data)).catch(() => setError('Could not load client profile.'));
   }, [id]);
 
-  if (error) return <div className="alert alert-danger mt-3">{error}</div>;
-  if (!data)  return <p className="mt-3 text-muted">Loading...</p>;
+  if (error) return <div className="alert alert-danger">{error}</div>;
+  if (!data) return <div className="crm-card"><div className="crm-card-body" role="status">Loading client profile…</div></div>;
 
   const { client, enquiries } = data;
-
-  const total     = enquiries.length;
-  const closed    = enquiries.filter(e => e.status === 'Closed').length;
-  const dropped   = enquiries.filter(e => e.status === 'Dropped').length;
-  const highCount = enquiries.filter(e => e.priority === 'High').length;
-
-  const categories = {};
-  enquiries.forEach(e => {
-    categories[e.category] = (categories[e.category] || 0) + 1;
-  });
-  const topCategory = Object.entries(categories).sort((a,b) => b[1]-a[1])[0]?.[0] || '—';
-
-  const conversionRate = total > 0 ? Math.round((closed / total) * 100) : 0;
-
-  let behaviourTag = 'Regular client';
-  let behaviourColor = 'secondary';
-  if (highCount >= 2)          { behaviourTag = 'Frequently urgent';    behaviourColor = 'danger';  }
-  else if (dropped > total/2)  { behaviourTag = 'High drop rate';       behaviourColor = 'warning'; }
-  else if (conversionRate > 60){ behaviourTag = 'High conversion';      behaviourColor = 'success'; }
-  else if (total >= 5)         { behaviourTag = 'Frequent client';      behaviourColor = 'primary'; }
+  const total = enquiries.length;
+  const closed = enquiries.filter(item => item.status === 'Closed').length;
+  const dropped = enquiries.filter(item => item.status === 'Dropped').length;
+  const highCount = enquiries.filter(item => item.priority === 'High').length;
+  const categories = enquiries.reduce((result, item) => ({ ...result, [item.category]: (result[item.category] || 0) + 1 }), {});
+  const topCategory = Object.entries(categories).sort((a, b) => b[1] - a[1])[0]?.[0] || '—';
+  const conversionRate = total ? Math.round((closed / total) * 100) : 0;
+  const behaviourTag = highCount >= 2 ? 'Frequently urgent' : dropped > total / 2 ? 'High drop rate' : conversionRate > 60 ? 'High conversion' : total >= 5 ? 'Frequent client' : 'Regular client';
 
   return (
-    <div>
-      <button className="btn btn-sm btn-secondary mb-3"
-        onClick={() => navigate('/clients')}>← Back to Clients</button>
+    <div className="client-profile-page">
+      <div className="page-heading"><div><div className="page-eyebrow">Client directory</div><h1>Client profile</h1><p>Relationship details and enquiry activity.</p></div><button className="crm-btn secondary" onClick={() => navigate('/clients')}>← Back to clients</button></div>
+      <section className="crm-card client-overview-card"><div className="client-profile-head"><div className="client-profile-avatar">{(client.name || 'C').slice(0, 1).toUpperCase()}</div><div className="client-identity"><h2 className="client-profile-name">{client.name}</h2><div className="client-company">{client.company || 'Individual client'}</div><span className="crm-badge status-new">{behaviourTag}</span></div><div className="client-contact"><div><Icon name="mail" size={15}/><span>{client.email}</span></div>{client.phone && <div><Icon name="phone" size={15}/><span>{client.phone}</span></div>}</div></div>
+        <div className="profile-stats"><div className="profile-stat"><span>Total enquiries</span><strong>{total}</strong></div><div className="profile-stat"><span>Closed deals</span><strong>{closed}</strong></div><div className="profile-stat"><span>Urgent requests</span><strong>{highCount}</strong></div><div className="profile-stat"><span>Conversion rate</span><strong>{conversionRate}%</strong></div><div className="profile-stat"><span>Most requested</span><strong className="profile-stat-category">{topCategory}</strong></div></div>
+        <div className="client-meta"><span><strong>Client ID</strong> #{client.id}</span><span><strong>Joined</strong> {client.created_at || '—'}</span><span><strong>Dropped</strong> {dropped}</span></div>
+      </section>
 
-      <div className="row g-3">
-
-        <div className="col-md-4">
-
-          <div className="card mb-3">
-            <div className="card-header bg-dark text-white py-2"><strong>Client Profile</strong></div>
-            <div className="card-body">
-              <div className="d-flex align-items-center gap-3 mb-3">
-                <div style={{
-                  width:52, height:52, borderRadius:'50%',
-                  background:'#0d6efd', color:'#fff',
-                  display:'grid', placeItems:'center',
-                  fontSize:20, fontWeight:700, flexShrink:0
-                }}>
-                  {client.name[0].toUpperCase()}
-                </div>
-                <div>
-                  <div className="fw-bold fs-6">{client.name}</div>
-                  <div className="small text-muted">{client.company || 'No company'}</div>
-                  <span className={`badge bg-${behaviourColor} mt-1`}>{behaviourTag}</span>
-                </div>
-              </div>
-              <table className="table table-sm table-bordered mb-0">
-                <tbody>
-                  <tr><th>Email</th> <td>{client.email}</td></tr>
-                  <tr><th>Phone</th> <td>{client.phone || '—'}</td></tr>
-                  <tr><th>Client ID</th><td>#{client.id}</td></tr>
-                  <tr><th>Since</th> <td>{client.created_at}</td></tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          <div className="card mb-3">
-            <div className="card-header bg-info text-white py-2"><strong>🤖 Behaviour Summary</strong></div>
-            <div className="card-body p-2">
-              <table className="table table-sm mb-0">
-                <tbody>
-                  <tr><td>Total enquiries</td><td><strong>{total}</strong></td></tr>
-                  <tr><td>Closed deals</td><td><strong className="text-success">{closed}</strong></td></tr>
-                  <tr><td>Dropped</td><td><strong className="text-danger">{dropped}</strong></td></tr>
-                  <tr><td>Urgent requests</td><td><strong className="text-danger">{highCount}</strong></td></tr>
-                  <tr>
-                    <td>Conversion rate</td>
-                    <td>
-                      <strong>{conversionRate}%</strong>
-                      <div className="progress mt-1" style={{height:5}}>
-                        <div className="progress-bar bg-success" style={{width:`${conversionRate}%`}}/>
-                      </div>
-                    </td>
-                  </tr>
-                  <tr><td>Top service needed</td><td><span className="badge bg-dark">{topCategory}</span></td></tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          <div className="card">
-            <div className="card-header py-2"><strong>Category Breakdown</strong></div>
-            <div className="card-body p-2">
-              {Object.entries(categories).map(([cat, count]) => (
-                <div key={cat} className="d-flex justify-content-between align-items-center mb-1">
-                  <span className="small">{cat}</span>
-                  <span className="badge bg-dark">{count}</span>
-                </div>
-              ))}
-              {Object.keys(categories).length === 0 &&
-                <p className="small text-muted mb-0">No data</p>}
-            </div>
-          </div>
-        </div>
-
-        <div className="col-md-8">
-          <div className="card">
-            <div className="card-header py-2 d-flex justify-content-between align-items-center">
-              <strong>All Enquiries ({total})</strong>
-            </div>
-            <div className="card-body p-0">
-              {enquiries.length === 0 ? (
-                <p className="text-muted p-3 mb-0">No enquiries yet.</p>
-              ) : (
-                <table className="table table-sm table-hover table-bordered mb-0">
-                  <thead className="table-dark">
-                    <tr>
-                      <th>#ID</th><th>Description</th><th>Category</th>
-                      <th>Priority</th><th>Status</th><th>Date</th><th></th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {enquiries.map(e => (
-                      <tr key={e.id}>
-                        <td className="fw-bold">#{e.id}</td>
-                        <td className="small" style={{maxWidth:180}}>
-                          {e.ai_summary || e.description.slice(0,60) + '…'}
-                        </td>
-                        <td><span className="badge bg-dark">{e.category}</span></td>
-                        <td><span className={`badge bg-${PRI[e.priority]||'secondary'}`}>{e.priority}</span></td>
-                        <td><span className={`badge bg-${BADGE[e.status]||'secondary'}`}>{e.status}</span></td>
-                        <td className="small text-muted">{e.created_at}</td>
-                        <td>
-                          <Link to={`/edit/${e.id}`} className="btn btn-outline-primary btn-sm">Open</Link>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </div>
-          </div>
-        </div>
-
-      </div>
+      <section className="crm-card client-history-card"><div className="crm-card-head"><div><h2>Enquiry history</h2><p>All requests from {client.name}</p></div><span className="crm-badge status-new">{total} total</span></div>
+        {!enquiries.length ? <div className="empty-state"><strong>No enquiries yet</strong><span>This client’s requests will appear here.</span></div> : <div className="table-responsive"><table className="crm-table"><thead><tr><th>Enquiry</th><th>Description</th><th>Category</th><th>Priority</th><th>Status</th><th>Created</th><th/></tr></thead><tbody>{enquiries.map(item => <tr key={item.id}><td><span className="crm-id">#{item.id}</span></td><td className="summary-cell">{item.ai_summary || (item.description || '').slice(0, 80) || '—'}</td><td>{item.category || 'General'}</td><td><span className={`crm-badge ${PRIORITY_CLASS[item.priority] || 'priority-low'}`}>{item.priority || '—'}</span></td><td><span className={`crm-badge ${STATUS_CLASS[item.status] || 'status-new'}`}>{item.status || '—'}</span></td><td>{item.created_at || '—'}</td><td><Link className="row-action" to={`/edit/${item.id}`} aria-label={`Open enquiry ${item.id}`}><Icon name="chevron" size={15}/></Link></td></tr>)}</tbody></table></div>}
+      </section>
     </div>
   );
 }

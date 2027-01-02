@@ -1,11 +1,21 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import API from '../api/axios';
+import Icon from '../components/Icon';
 
-const BADGE = { New: 'primary', 'In Discussion': 'warning', Quoted: 'secondary', Closed: 'success', Dropped: 'danger' };
-const PRI = { High: 'danger', Medium: 'warning', Low: 'success' };
-
-const CATEGORY_COLORS = ['#4f46e5', '#0284c7', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899', '#64748b'];
+const STATUS = [
+  { key: 'New', source: 'new', color: '#7e68dc', className: 'status-new' },
+  { key: 'In Discussion', source: 'in_discussion', color: '#e6aa55', className: 'status-discussion' },
+  { key: 'Quoted', source: 'quoted', color: '#6494dc', className: 'status-quoted' },
+  { key: 'Closed', source: 'closed', color: '#4aa88b', className: 'status-closed' },
+  { key: 'Dropped', source: 'dropped', color: '#dc7887', className: 'status-dropped' },
+];
+const PRIORITIES = [
+  { label: 'High', color: '#dc7887', className: 'priority-high' },
+  { label: 'Medium', color: '#e2aa59', className: 'priority-medium' },
+  { label: 'Low', color: '#52a98d', className: 'priority-low' },
+];
+const CATEGORY_COLORS = ['#7967d9', '#df7fa5', '#e2b153', '#57a991', '#638fda', '#a580d4', '#da8871'];
 
 export default function Dashboard() {
   const [data, setData] = useState(null);
@@ -13,312 +23,79 @@ export default function Dashboard() {
 
   useEffect(() => {
     API.get('/api/dashboard')
-      .then(r => setData(r.data))
-      .catch(() => setError('Cannot connect to backend. Is Flask running on port 5000?'));
+      .then(response => setData(response.data))
+      .catch(() => setError('The dashboard could not load. Check your connection and try again.'));
   }, []);
 
-  if (error) return <div className="alert alert-danger mt-3">{error}</div>;
-  if (!data) return <p className="mt-4 text-muted text-center">Loading dashboard overview...</p>;
+  if (error) return <div className="alert alert-danger">{error}</div>;
+  if (!data) return <div className="crm-card"><div className="crm-card-body" role="status">Loading your dashboard…</div></div>;
 
-  const totalEnquiries = data.total || 0;
-
+  const total = Number(data.total) || 0;
+  const statusData = STATUS.map(item => ({ ...item, count: Number(data[item.source]) || 0 }));
+  const statusGradient = [];
+  let angle = 0;
+  statusData.forEach(item => {
+    const nextAngle = angle + (total ? (item.count / total) * 360 : 0);
+    statusGradient.push(`${item.color} ${angle}deg ${nextAngle}deg`);
+    angle = nextAngle;
+  });
+  const closedRate = total ? Math.round(((Number(data.closed) || 0) / total) * 100) : 0;
+  const categories = Object.entries(data.by_category || {}).sort((a, b) => b[1] - a[1]);
+  const priorities = PRIORITIES.map(item => ({ ...item, count: Number(data.by_priority?.[item.label]) || 0 }));
   const kpis = [
-    {
-      label: 'Total Enquiries',
-      value: data.total,
-      icon: '📁',
-      bg: 'rgba(79, 70, 229, 0.1)',
-      subtext: `Quoted: ${data.quoted} · Dropped: ${data.dropped}`,
-    },
-    {
-      label: 'New Intake',
-      value: data.new,
-      icon: '✨',
-      bg: 'rgba(2, 132, 199, 0.1)',
-      subtext: 'Awaiting review or draft',
-    },
-    {
-      label: 'In Discussion',
-      value: data.in_discussion,
-      icon: '💬',
-      bg: 'rgba(217, 119, 6, 0.1)',
-      subtext: 'Active conversation threads',
-    },
-    {
-      label: 'Closed / Won',
-      value: data.closed,
-      icon: '✅',
-      bg: 'rgba(22, 163, 74, 0.1)',
-      subtext: 'Successfully resolved',
-    },
-    {
-      label: 'Follow-ups Due',
-      value: data.pending_followup,
-      icon: '⏰',
-      bg: 'rgba(225, 29, 72, 0.1)',
-      subtext: data.pending_followup > 0 ? 'Requires attention today' : 'All caught up!',
-    },
+    { label: 'Total enquiries', value: total, note: 'Across your full pipeline', icon: 'inbox', color: 'violet' },
+    { label: 'New intake', value: data.new || 0, note: 'Ready for first review', icon: 'spark', color: 'pink' },
+    { label: 'In discussion', value: data.in_discussion || 0, note: 'Active conversations', icon: 'message', color: 'gold' },
+    { label: 'Closed / won', value: data.closed || 0, note: `${closedRate}% of all enquiries`, icon: 'check', color: 'mint' },
   ];
+  const recent = data.recent || [];
 
   return (
-    <div style={{ maxWidth: 1280, margin: '0 auto' }}>
-      {/* Top Header */}
-      <div className="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
-        <div>
-          <h4 style={{ fontWeight: 700, color: '#1e293b', marginBottom: 2 }}>Dashboard Overview</h4>
-          <p className="text-muted small mb-0">Track incoming client enquiries, discussion progress, and resolution status.</p>
-        </div>
-        <div className="d-flex gap-2">
-          <Link to="/enquiries" className="btn btn-outline-secondary btn-sm" style={{ borderRadius: 8, fontWeight: 500 }}>
-            View All Enquiries
-          </Link>
-          <Link to="/add" className="btn btn-primary btn-sm" style={{ borderRadius: 8, fontWeight: 500, background: '#4f46e5', borderColor: '#4f46e5' }}>
-            + New Enquiry
-          </Link>
-        </div>
+    <div className="dashboard-page">
+      <div className="dashboard-welcome">
+        <div><div className="page-eyebrow">Your workspace, at a glance</div><h1>Dashboard</h1><p>See what needs attention and keep every customer conversation moving.</p></div>
+        <div className="heading-actions"><Link className="crm-btn secondary" to="/enquiries">Explore enquiries <Icon name="arrow" size={14}/></Link><Link className="crm-btn" to="/add"><Icon name="plus" size={15}/> Create enquiry</Link></div>
       </div>
 
-      {/* KPI Cards Row */}
-      <div className="row g-3 mb-4">
-        {kpis.map(kpi => (
-          <div key={kpi.label} className="col-12 col-sm-6 col-xl">
-            <div style={{
-              background: '#ffffff',
-              borderRadius: 12,
-              border: '1px solid #e2e8f0',
-              boxShadow: '0 1px 3px rgba(0,0,0,0.03)',
-              padding: '16px 18px',
-              height: '100%',
-              display: 'flex',
-              flexDirection: 'column',
-              justifyContent: 'space-between',
-            }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.4px' }}>
-                  {kpi.label}
-                </span>
-                <span style={{
-                  width: 32,
-                  height: 32,
-                  borderRadius: 8,
-                  background: kpi.bg,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  fontSize: 15,
-                }}>
-                  {kpi.icon}
-                </span>
-              </div>
-              <div>
-                <div style={{ fontSize: '1.75rem', fontWeight: 700, color: '#0f172a', lineHeight: 1.1 }}>
-                  {kpi.value}
-                </div>
-                <div style={{ fontSize: '0.78rem', color: '#94a3b8', marginTop: 4 }}>
-                  {kpi.subtext}
-                </div>
-              </div>
-            </div>
+      <section className="dashboard-overview-grid" aria-label="Enquiry overview">
+        <div className="dashboard-kpis">{kpis.map(item => <article className={`kpi-card kpi-${item.color}`} key={item.label}><div className="kpi-top"><span>{item.label}</span><span className="kpi-icon"><Icon name={item.icon} size={17}/></span></div><div className="kpi-value">{item.value}</div><div className="kpi-note">{item.note}</div></article>)}</div>
+        <article className="crm-card pipeline-card"><div className="crm-card-head"><div><h2>Pipeline breakdown</h2><p>Enquiry status distribution</p></div><span className="pipeline-total"><strong>{total}</strong><small>total</small></span></div><div className="pipeline-content"><div className="pipeline-donut" style={{ background: total ? `conic-gradient(${statusGradient.join(', ')})` : 'conic-gradient(#eeeaf9 0deg 360deg)' }}><div className="pipeline-donut-hole"><strong>{closedRate}%</strong><span>closed</span></div></div><div className="pipeline-legend">{statusData.map(item => <div className="pipeline-legend-row" key={item.key}><span><i style={{ background: item.color }}/> {item.key}</span><strong>{item.count}</strong></div>)}</div></div></article>
+      </section>
+
+      <section className="dashboard-middle-grid">
+        <article className="crm-card recent-section">
+          <div className="crm-card-head">
+            <div><h2>Recent enquiries</h2><p>Latest requests from your customers</p></div>
+            <Link className="crm-btn secondary compact" to="/enquiries">View all <Icon name="arrow" size={13}/></Link>
           </div>
-        ))}
-      </div>
-
-      {/* Middle Row: Category Distribution & Priority Health */}
-      <div className="row g-3 mb-4">
-        {/* Left: Category breakdown */}
-        <div className="col-lg-7">
-          <div style={{
-            background: '#ffffff',
-            borderRadius: 12,
-            border: '1px solid #e2e8f0',
-            boxShadow: '0 1px 3px rgba(0,0,0,0.03)',
-            height: '100%',
-            overflow: 'hidden',
-          }}>
-            <div style={{ padding: '14px 20px', borderBottom: '1px solid #f1f5f9', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <strong style={{ fontSize: '0.92rem', color: '#1e293b' }}>Enquiries by Service Area</strong>
-              <span className="badge bg-light text-muted border">
-                {Object.keys(data.by_category || {}).length} categories
-              </span>
-            </div>
-            <div style={{ padding: '18px 20px' }}>
-              {Object.keys(data.by_category || {}).length === 0 ? (
-                <p className="text-muted small mb-0 text-center py-3">No categorized enquiries found.</p>
-              ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-                  {Object.entries(data.by_category).map(([cat, count], idx) => {
-                    const pct = totalEnquiries > 0 ? Math.round((count / totalEnquiries) * 100) : 0;
-                    const color = CATEGORY_COLORS[idx % CATEGORY_COLORS.length];
-                    return (
-                      <div key={cat}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', marginBottom: 4 }}>
-                          <span style={{ fontWeight: 500, color: '#334155' }}>{cat}</span>
-                          <span style={{ color: '#64748b' }}>
-                            <strong>{count}</strong> <span style={{ fontSize: '0.78rem' }}>({pct}%)</span>
-                          </span>
-                        </div>
-                        <div style={{ height: 6, background: '#f1f5f9', borderRadius: 4, overflow: 'hidden' }}>
-                          <div style={{ height: '100%', width: `${pct}%`, background: color, borderRadius: 4, transition: 'width 0.4s ease' }} />
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Right: Priority Breakdown & Automation Info */}
-        <div className="col-lg-5">
-          <div style={{
-            background: '#ffffff',
-            borderRadius: 12,
-            border: '1px solid #e2e8f0',
-            boxShadow: '0 1px 3px rgba(0,0,0,0.03)',
-            height: '100%',
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'space-between',
-            overflow: 'hidden',
-          }}>
-            <div style={{ padding: '14px 20px', borderBottom: '1px solid #f1f5f9' }}>
-              <strong style={{ fontSize: '0.92rem', color: '#1e293b' }}>Priority Distribution</strong>
-            </div>
-            <div style={{ padding: '18px 20px', flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '10px', marginBottom: 18 }}>
-                {[
-                  { level: 'High', color: '#ef4444', bg: '#fef2f2', border: '#fecaca', count: data.by_priority?.High || 0 },
-                  { level: 'Medium', color: '#f59e0b', bg: '#fffbeb', border: '#fde68a', count: data.by_priority?.Medium || 0 },
-                  { level: 'Low', color: '#10b981', bg: '#ecfdf5', border: '#a7f3d0', count: data.by_priority?.Low || 0 },
-                ].map(p => (
-                  <div key={p.level} style={{
-                    background: p.bg,
-                    border: `1px solid ${p.border}`,
-                    borderRadius: 10,
-                    padding: '12px 10px',
-                    textAlign: 'center',
-                  }}>
-                    <div style={{ fontSize: '0.75rem', fontWeight: 600, color: p.color, textTransform: 'uppercase' }}>
-                      {p.level}
-                    </div>
-                    <div style={{ fontSize: '1.5rem', fontWeight: 700, color: '#1e293b', marginTop: 2 }}>
-                      {p.count}
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              {/* Automation Status Card */}
-              <div style={{
-                background: '#f8fafc',
-                border: '1px solid #e2e8f0',
-                borderRadius: 10,
-                padding: '12px 14px',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-              }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                  <span style={{ fontSize: '1.25rem' }}>📧</span>
-                  <div>
-                    <div style={{ fontSize: '0.825rem', fontWeight: 600, color: '#1e293b' }}>Email Automation</div>
-                    <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
-                      {data.emails_synced} emails processed ({data.emails_today} today)
-                    </div>
-                  </div>
-                </div>
-                <Link to="/automation" className="btn btn-outline-primary btn-sm" style={{ fontSize: '0.78rem', borderRadius: 6 }}>
-                  Sync Now
-                </Link>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Bottom: Recent Enquiries Table */}
-      <div style={{
-        background: '#ffffff',
-        borderRadius: 12,
-        border: '1px solid #e2e8f0',
-        boxShadow: '0 1px 3px rgba(0,0,0,0.03)',
-        overflow: 'hidden',
-      }}>
-        <div style={{
-          padding: '14px 20px',
-          borderBottom: '1px solid #f1f5f9',
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-        }}>
-          <div>
-            <strong style={{ fontSize: '0.92rem', color: '#1e293b' }}>Recent Enquiries</strong>
-            <span className="text-muted small ms-2">(latest 5)</span>
-          </div>
-          <Link to="/enquiries" style={{ fontSize: '0.825rem', color: '#4f46e5', textDecoration: 'none', fontWeight: 600 }}>
-            View All Enquiries →
-          </Link>
-        </div>
-
-        <div className="table-responsive">
-          <table className="table table-hover align-middle mb-0" style={{ fontSize: '0.875rem' }}>
-            <thead style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
-              <tr>
-                <th style={{ padding: '10px 16px', color: '#64748b', fontWeight: 600, fontSize: '0.78rem' }}>ENQUIRY #</th>
-                <th style={{ padding: '10px 16px', color: '#64748b', fontWeight: 600, fontSize: '0.78rem' }}>CUSTOMER</th>
-                <th style={{ padding: '10px 16px', color: '#64748b', fontWeight: 600, fontSize: '0.78rem' }}>CATEGORY</th>
-                <th style={{ padding: '10px 16px', color: '#64748b', fontWeight: 600, fontSize: '0.78rem' }}>PRIORITY</th>
-                <th style={{ padding: '10px 16px', color: '#64748b', fontWeight: 600, fontSize: '0.78rem' }}>STATUS</th>
-                <th style={{ padding: '10px 16px', color: '#64748b', fontWeight: 600, fontSize: '0.78rem' }}>DATE</th>
-                <th style={{ padding: '10px 16px', width: '80px' }}></th>
-              </tr>
-            </thead>
-            <tbody>
-              {!data.recent || data.recent.length === 0 ? (
-                <tr>
-                  <td colSpan="7" className="text-center text-muted py-4">No recent enquiries found.</td>
-                </tr>
-              ) : (
-                data.recent.map(e => (
-                  <tr key={e.id}>
-                    <td style={{ padding: '12px 16px' }}>
-                      <span className="badge bg-secondary font-monospace" style={{ fontSize: '0.8rem' }}>
-                        #{e.id}
-                      </span>
-                    </td>
-                    <td style={{ padding: '12px 16px' }}>
-                      <div style={{ fontWeight: 600, color: '#1e293b' }}>{e.customer_name}</div>
-                      <div className="small text-muted" style={{ fontSize: '0.78rem' }}>{e.email}</div>
-                    </td>
-                    <td style={{ padding: '12px 16px' }}>
-                      <span className="badge bg-dark" style={{ fontWeight: 500, fontSize: '0.75rem' }}>{e.category}</span>
-                    </td>
-                    <td style={{ padding: '12px 16px' }}>
-                      <span className={`badge bg-${PRI[e.priority] || 'secondary'}`} style={{ fontWeight: 500, fontSize: '0.75rem' }}>
-                        {e.priority}
-                      </span>
-                    </td>
-                    <td style={{ padding: '12px 16px' }}>
-                      <span className={`badge bg-${BADGE[e.status] || 'secondary'}`} style={{ fontWeight: 500, fontSize: '0.75rem' }}>
-                        {e.status}
-                      </span>
-                    </td>
-                    <td style={{ padding: '12px 16px', color: '#64748b', fontSize: '0.825rem' }}>
-                      {e.created_at}
-                    </td>
-                    <td style={{ padding: '12px 16px', textAlign: 'right' }}>
-                      <Link to={`/edit/${e.id}`} className="btn btn-outline-secondary btn-sm" style={{ fontSize: '0.75rem', padding: '3px 10px', borderRadius: 6 }}>
-                        Edit
-                      </Link>
-                    </td>
+          <div className="table-responsive">
+            <table className="crm-table">
+              <thead><tr><th>Customer</th><th>Service</th><th>Priority</th><th>Pipeline status</th><th>Received</th><th></th></tr></thead>
+              <tbody>
+                {recent.map(item => (
+                  <tr key={item.id}>
+                    <td><div className="table-person"><span className="client-avatar">{(item.customer_name || 'C').slice(0, 1).toUpperCase()}</span><span><span className="crm-name">{item.customer_name}</span><span className="crm-sub">#{item.id} ? {item.email}</span></span></div></td>
+                    <td>{item.category || 'General'}</td>
+                    <td><span className={`crm-badge ${PRIORITIES.find(priority => priority.label === item.priority)?.className || 'priority-low'}`}>{item.priority || '?'}</span></td>
+                    <td><span className={`crm-badge ${STATUS.find(status => status.key === item.status)?.className || 'status-new'}`}>{item.status || '?'}</span></td>
+                    <td>{item.created_at || '?'}</td>
+                    <td><Link className="row-action" to={`/edit/${item.id}`} aria-label={`Open enquiry ${item.id}`}><Icon name="chevron" size={15}/></Link></td>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
+                ))}
+                {!recent.length && <tr><td colSpan="6"><div className="empty-state"><strong>No recent enquiries</strong><span>New customer requests will appear here.</span></div></td></tr>}
+              </tbody>
+            </table>
+          </div>
+        </article>
+
+        <article className="crm-card support-inbox-card"><div className="crm-card-head"><div><h2>Support inbox</h2><p>Recent customer conversations</p></div><span className="support-inbox-icon"><Icon name="message" size={15}/></span></div><div className="support-list">{!recent.length ? <div className="empty-state"><strong>Inbox is clear</strong><span>Incoming enquiries will show up here.</span></div> : recent.slice(0, 4).map(item => <Link className="support-list-item" to={`/edit/${item.id}`} key={item.id}><span className="support-person-avatar">{(item.customer_name || 'C').slice(0, 1).toUpperCase()}</span><span className="support-list-copy"><strong>{item.customer_name}</strong><small>{item.ai_summary || item.description || item.inbound_subject || 'Customer enquiry'}</small></span><span className="support-message-action">Open</span></Link>)}</div><Link to="/enquiries" className="support-inbox-footer">View all conversations <Icon name="arrow" size={13}/></Link></article>
+      </section>
+
+      <section className="dashboard-bottom-grid">
+        <article className="crm-card analytics-card"><div className="crm-card-head"><div><h2>Enquiries by service area</h2><p>Category mix from all recorded enquiries</p></div><span className="analytics-total">{categories.length} categories</span></div><div className="analytics-body">{categories.length ? <div className="category-list">{categories.map(([category, count], index) => { const percent = total ? Math.round((count / total) * 100) : 0; return <div className="category-analytics-row" key={category}><div className="category-label"><span className="category-dot" style={{ background: CATEGORY_COLORS[index % CATEGORY_COLORS.length] }}/><span>{category || 'Uncategorized'}</span><strong>{count}<small>{percent}%</small></strong></div><div className="meter-track"><div className="meter-fill" style={{ width: `${percent}%`, background: CATEGORY_COLORS[index % CATEGORY_COLORS.length] }}/></div></div>; })}</div> : <div className="empty-state"><strong>No category data yet</strong><span>Category totals appear as enquiries are recorded.</span></div>}</div></article>
+
+        <article className="crm-card priority-card"><div className="crm-card-head"><div><h2>Priority overview</h2><p>Requests needing different levels of attention</p></div><span className="priority-card-mark"><Icon name="filter" size={15}/></span></div><div className="priority-card-body">{priorities.map(item => { const percent = total ? Math.round((item.count / total) * 100) : 0; return <div className="priority-analytics-row" key={item.label}><div className="priority-row-label"><span><i style={{ background: item.color }}/> {item.label} priority</span><strong>{item.count}</strong></div><div className="priority-track"><span style={{ width: `${percent}%`, background: item.color }}/></div></div>; })}<div className="follow-up-callout"><span className="follow-up-icon"><Icon name="calendar" size={16}/></span><span><strong>{data.pending_followup || 0} follow-ups due</strong><small>{Number(data.pending_followup) ? 'These enquiries need your attention.' : 'You’re all caught up for now.'}</small></span><Link to="/enquiries" aria-label="Review follow-ups"><Icon name="arrow" size={14}/></Link></div><div className="email-summary-row"><span className="email-summary-icon"><Icon name="mail" size={15}/></span><span><strong>Email automation</strong><small>{data.emails_synced || 0} messages processed · {data.emails_today || 0} today</small></span><Link to="/automation">Open inbox</Link></div></div></article>
+      </section>
     </div>
   );
 }
